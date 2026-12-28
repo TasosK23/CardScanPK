@@ -10,3 +10,5 @@ Scan reads the printed card number on the phone (Tesseract.js, downloaded on fir
 Every release: bump APP_VERSION in update.js and the number in version.json.
 
 Special versions (Cosmos holo etc.) come from tcgcsv.com (TCGplayer), rebuilt daily by .github/workflows/prices.yml.
+
+Scanning matches the card picture (matcher/match.c, compiled to matcher.wasm by matcher/build.sh). The picture index in data/ is rebuilt daily by .github/workflows/index.yml.

@@ -69,3 +69,13 @@ button.main{background:linear-gradient(135deg,#ffcb3d,#fb923c)}
 #typed{margin-bottom:10px}
 #typed input{flex:1 1 0;width:0;min-width:0;margin:0}
 #typed button{flex:0 0 auto;width:auto;padding-left:20px;padding-right:20px}
+.finder{width:min(100%,40vh)}
+.finder .outline{position:absolute;inset:8%;border:3px solid #ffcb3d;border-radius:12px;box-shadow:0 0 0 100vmax rgba(0,0,0,.35);pointer-events:none}
+.finder.hit .outline{border-color:#4ade80;border-width:6px}
+.scanned{display:grid;grid-template-columns:56px 1fr auto;gap:10px;align-items:start;margin-bottom:8px}
+.scanned img{width:56px;border-radius:5px}
+.scanned select{width:100%;margin:4px 0}
+.scanned button{width:auto;padding:6px 10px}
+#tray .main{margin-bottom:12px}
+#dbnotice{position:fixed;left:12px;right:12px;top:calc(12px + env(safe-area-inset-top));z-index:50;background:var(--card);border:2px solid #4ade80;border-radius:14px;padding:14px;box-shadow:0 8px 30px rgba(0,0,0,.6);max-width:420px;margin:0 auto}
+#dbnotice button{margin-top:10px;width:100%}

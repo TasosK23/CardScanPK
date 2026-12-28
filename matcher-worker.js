@@ -1,0 +1,66 @@
+// Runs the C matcher (matcher/match.c) away from the screen, so the camera stays smooth.
+const RAW = 'https://raw.githubusercontent.com/TasosK23/CardScanPK/main/data/';
+let c, cards, held = null;
+
+// The picture index is about 10 MB, so it is kept on the phone. Each time the app opens, a tiny
+// version file is read and the index is downloaded again only if it changed.
+async function fetchFile(name) {
+  const res = await fetch(RAW + name, { cache: 'no-cache' });
+  if (!res.ok) throw new Error('No card index');
+  return res;
+}
+async function update() {
+  const cache = await caches.open('cardindex-v1').catch(() => null);
+  const saved = async name => cache && await cache.match(RAW + name);
+  let latest = null, fresh = false;
+  try { latest = (await (await fetchFile('cards.ver')).text()).trim(); } catch { /* offline: use what we have */ }
+  const have = await saved('cards.ver');
+  const version = have ? await have.text() : null;
+  let json = await saved('cards.json'), bin = await saved('cards.bin');
+  // Which cards we had before, to report what is new.
+  const before = json ? new Set((await json.clone().json()).cards.map(card => card[0])) : null;
+  if (!json || !bin || (latest && latest !== version)) {
+    try {
+      const [j, b] = await Promise.all([fetchFile('cards.json'), fetchFile('cards.bin')]);
+      const copies = [j.clone(), b.clone()];
+      json = j; bin = b; fresh = true;
+      if (cache && latest) {
+        await cache.put(RAW + 'cards.json', copies[0]);
+        await cache.put(RAW + 'cards.bin', copies[1]);
+        await cache.put(RAW + 'cards.ver', new Response(latest));
+      }
+    } catch (err) {
+      if (!json || !bin) throw err;
+    }
+  } else if (held === version) return false; // already loaded and still current
+  const meta = await json.json(), blob = await bin.arrayBuffer();
+  const count = Math.min(meta.cards.length, c.max_cards());
+  if (meta.dim !== c.dim() || blob.byteLength < count * meta.dim) throw new Error('Card index does not fit this version');
+  new Int8Array(c.memory.buffer, c.card_buffer(), count * meta.dim).set(new Int8Array(blob, 0, count * meta.dim));
+  c.prepare(count);
+  cards = meta.cards.slice(0, count);
+  held = latest || version;
+  if (fresh && before) postMessage({ updated: true, added: cards.filter(card => !before.has(card[0])).length });
+  return true;
+}
+
+async function start() {
+  const wasm = await WebAssembly.instantiate(await (await fetch('matcher.wasm')).arrayBuffer(), {});
+  c = wasm.instance.exports;
+  await update();
+}
+
+const ready = start().then(() => postMessage({ ready: cards.length }), err => postMessage({ failed: err.message }));
+
+onmessage = async ({ data }) => {
+  await ready;
+  if (!cards) return;
+  if (data.refresh) { await update().catch(() => {}); return; }
+  const { pixels, width, height, guide, job } = data;
+  new Uint8Array(c.memory.buffer, c.image_buffer(), pixels.length).set(pixels);
+  c.search(cards.length, width, height, ...guide);
+  const index = new Int32Array(c.memory.buffer, c.index_buffer(), 5);
+  const score = new Float32Array(c.memory.buffer, c.score_buffer(), 5);
+  const found = [...index].map((i, k) => i < 0 ? null : { id: cards[i][0], name: cards[i][1], number: cards[i][2], image: cards[i][3], score: score[k] }).filter(Boolean);
+  postMessage({ job, found });
+};

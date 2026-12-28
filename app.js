@@ -265,12 +265,7 @@ async function cardPage(alive, id) {
     const label = finish.label;
     const qty = Math.min(999, Math.max(1, Math.floor(+document.getElementById('qty').value) || 1));
     const folder = document.getElementById('folder').value;
-    const same = state.cards.find(e => e.id === id && e.finish === label && e.condition === pick.condition && e.folder === folder);
-    if (same) same.qty += qty;
-    else state.cards.push({ uid: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), id, name: card.name,
-      set: card.set.name, setId: card.set.id, number: card.localId, rarity: card.rarity || '', image: card.image || '',
-      finishKey: finish.key, finish: label, condition: pick.condition, language: 'English',
-      qty, folder, added: Date.now(), checked: Date.now(), price: prices(card, finish) });
+    addEntry(card, finish, pick.condition, qty, folder);
     save();
     buzz(40);
     toast('Added');
@@ -282,6 +277,15 @@ async function cardPage(alive, id) {
     ev.target.textContent = i >= 0 ? 'Add to wishlist' : 'Remove from wishlist';
     save();
   };
+}
+
+function addEntry(card, finish, condition, qty, folder) {
+  const same = state.cards.find(e => e.id === card.id && e.finish === finish.label && e.condition === condition && e.folder === folder);
+  if (same) same.qty += qty;
+  else state.cards.push({ uid: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), id: card.id, name: card.name,
+    set: card.set.name, setId: card.set.id, number: card.localId, rarity: card.rarity || '', image: card.image || '',
+    finishKey: finish.key, finish: finish.label, condition, language: 'English',
+    qty, folder, added: Date.now(), checked: Date.now(), price: prices(card, finish) });
 }
 
 function entryPage(alive, uid) {
@@ -357,83 +361,174 @@ function download(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+function databaseNotice(added) {
+  document.getElementById('dbnotice')?.remove();
+  const box = document.createElement('div');
+  box.id = 'dbnotice';
+  box.setAttribute('role', 'status');
+  box.innerHTML = `<b>Card database updated</b><div>${added ? `${added} new card${added === 1 ? '' : 's'} can now be scanned.` : 'Card details were refreshed.'}</div><button class="main">OK</button>`;
+  box.querySelector('button').onclick = () => box.remove();
+  document.body.appendChild(box);
+}
+
+// Picture matching runs in a worker; scanned cards wait here until you add them.
+const SURE = { score: 0.66, margin: 0.05, empty: 0.5 };
+let matcher = null, waiting = null, jobs = 0, scanned = [];
+
+function getMatcher(status) {
+  if (!matcher) matcher = new Promise((ok, fail) => {
+    const worker = new Worker('matcher-worker.js');
+    worker.onmessage = ({ data }) => {
+      if (data.updated) databaseNotice(data.added);
+      else if (data.ready) ok(worker);
+      else if (data.failed) { worker.terminate(); matcher = null; fail(new Error(data.failed)); }
+      else if (waiting && waiting.job === data.job) waiting.done(data.found);
+    };
+    worker.onerror = () => { worker.terminate(); matcher = null; fail(new Error('Scanner could not start')); };
+  });
+  return matcher;
+}
+
+// The camera frame (or photo) is drawn so the card should cover `share` of the canvas.
+function ask(worker, source, width, height, share) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 360; canvas.height = 504;
+  const g = canvas.getContext('2d', { willReadFrequently: true });
+  const area = cardArea(width, height);
+  g.drawImage(source, area.x, area.y, area.w, area.h, 0, 0, 360, 504);
+  const pixels = g.getImageData(0, 0, 360, 504).data;
+  const guide = [360 * (1 - share) / 2, 504 * (1 - share) / 2, 360 * share, 504 * share];
+  const job = ++jobs;
+  return new Promise(done => {
+    waiting = { job, done };
+    worker.postMessage({ job, pixels, width: 360, height: 504, guide }, [pixels.buffer]);
+  });
+}
+const margin = found => found[0].score - (found.find(f => f.name !== found[0].name)?.score || 0);
+
 async function scan(alive) {
-  view.innerHTML = `<h1>Scan</h1>
-    <label class="filebtn main">Take a photo (sharpest)<input type="file" id="shot" accept="image/*" capture="environment"></label>
-    <form class="row" id="typed"><input id="num" placeholder="Or type the number, e.g. 029/086" autocomplete="off" enterkeyhint="search"><button>Find</button></form>
-    <div class="finder"><video id="video" playsinline muted></video><div class="laser"></div><div class="mark">card number goes here</div></div>
+  view.innerHTML = `<div class="finder"><video id="video" playsinline muted></video><div class="outline"></div></div>
     <div class="status" id="status" aria-live="polite">Starting camera…</div>
-    <div class="row"><button class="main" id="again" hidden>Scan next</button><button id="torch" hidden>Light</button><button id="zoom" hidden></button></div>
-    <label class="filebtn">Use a saved photo<input type="file" id="photo" accept="image/*"></label>
-    <div id="results"></div>`;
+    <div class="row"><button id="torch" hidden>Light</button><button id="zoom" hidden></button></div>
+    <div id="tray"></div>
+    <div id="results"></div>
+    <form class="row" id="typed"><input id="num" placeholder="Or type the number, e.g. 029/086" autocomplete="off" enterkeyhint="search"><button>Find</button></form>
+    <label class="filebtn">Use a photo instead<input type="file" id="photo" accept="image/*"></label>`;
   const $ = id => view.querySelector('#' + id);
-  const video = $('video'), status = text => { if (alive()) $('status').textContent = text; };
+  const video = $('video'), finder = view.querySelector('.finder');
+  const status = text => { if (alive()) $('status').textContent = text; };
 
-  async function lookUp(hit) {
-    status(`Read ${hit.number}/${hit.total}, searching…`);
-    let found = await findCards(`${hit.number}/${hit.total}`);
-    if (!found.length && /^[A-Z]/.test(hit.number)) found = await findCards(hit.number);
-    if (!alive() || !found.length) return false;
+  function drawTray() {
+    if (!alive()) return;
+    $('tray').innerHTML = !scanned.length ? '' : scanned.map((item, i) => {
+      const { card, finishes, finish } = item;
+      const value = card && estimate(basePrice(card, finish, cur(), state.rate), state.settings.condition, state.settings.percent);
+      return `<div class="scanned box">
+        ${item.image ? `<a href="#/card/${esc(item.id)}"><img alt="" src="${esc(item.image)}/low.webp"></a>` : '<div></div>'}
+        <div><b>${esc(item.name)}</b> <span class="dim">#${esc(item.number)}${card ? ' · ' + esc(card.set.name) : ''}</span>
+          ${finishes ? `<select data-finish="${i}">${finishes.map(f => `<option value="${esc(f.key)}" ${f === finish ? 'selected' : ''}>${esc(f.label)}</option>`).join('')}</select>` : '<div class="dim">Loading…</div>'}
+          <div>${card ? money(value) : ''} ${item.others.length ? `<button type="button" data-other="${i}">Wrong card?</button>` : ''}</div></div>
+        <button type="button" data-drop="${i}" aria-label="Remove">✕</button></div>`;
+    }).join('') + `<button type="button" class="main" id="all">Add ${scanned.length} to collection</button>`;
+  }
+  async function fill(item) {
+    try {
+      const [card] = await Promise.all([api('/cards/' + encodeURIComponent(item.id)), loadExtras()]);
+      item.card = card; item.finishes = allFinishes(card); item.finish = item.finishes[0];
+      drawTray();
+    } catch { status('Could not load the card details. Check your connection.'); }
+  }
+  function take(found) {
+    const [best, ...rest] = found;
+    const item = { id: best.id, name: best.name, number: best.number, image: best.image ? 'https://assets.tcgdex.net/en/' + best.image : '',
+      others: rest.filter(f => f.score > best.score - 0.08) };
+    scanned.unshift(item);
     buzz(60);
-    status(`Read ${hit.number}/${hit.total}. Tap your card.`);
-    $('results').innerHTML = `<div class="grid">${found.slice(0, 30).map(c => gridCard(c)).join('')}</div>`;
-    $('again').hidden = false;
-    return true;
+    finder.classList.add('hit'); setTimeout(() => finder.classList.remove('hit'), 500);
+    status(`${best.name} #${best.number}. Show the next card.`);
+    drawTray(); fill(item);
+    return item;
   }
-  async function loop() {
-    const mine = ++scanRun;
-    $('again').hidden = true;
-    $('results').innerHTML = '';
-    view.querySelector('.finder').classList.add('live');
-    for (let attempt = 0; alive() && mine === scanRun; attempt++) {
-      try {
-        if (video.videoWidth) {
-          const hit = await readNumber(video, video.videoWidth, video.videoHeight, attempt);
-          if (mine !== scanRun || !alive()) return;
-          if (hit && await lookUp(hit)) break;
-          status(attempt > 8 ? 'Still looking. Press Take a photo, or type the number.' : 'Looking for the number…');
-        }
-      } catch {
-        status('The reader or card database could not be reached. Check your connection.');
-        $('again').hidden = false;
-        break;
-      }
-      await new Promise(ok => setTimeout(ok, 350));
+  $('tray').onchange = ev => {
+    const item = scanned[ev.target.dataset.finish];
+    if (item) { item.finish = item.finishes.find(f => f.key === ev.target.value); drawTray(); }
+  };
+  $('tray').onclick = ev => {
+    const t = ev.target.closest('button');
+    if (!t) return;
+    if (t.id === 'all') {
+      const ready = scanned.filter(x => x.card);
+      ready.forEach(x => addEntry(x.card, x.finish, state.settings.condition, 1, state.folders[0]));
+      scanned = scanned.filter(x => !x.card);
+      save(); buzz(40); toast(`${ready.length} added`);
+    } else if (t.dataset.drop) scanned.splice(+t.dataset.drop, 1);
+    else if (t.dataset.other) {
+      const item = scanned[+t.dataset.other];
+      $('results').innerHTML = `<p>Tap the right one:</p><div class="grid">${item.others.map(f => `<a data-pick="${esc(f.id)}" data-for="${+t.dataset.other}">${f.image ? `<img alt="" src="https://assets.tcgdex.net/en/${esc(f.image)}/low.webp">` : '<div class="ph"></div>'}${esc(f.name)} #${esc(f.number)}</a>`).join('')}</div>`;
+      $('results').scrollIntoView({ block: 'nearest' });
     }
-    if (alive()) view.querySelector('.finder').classList.remove('live');
+    drawTray();
+  };
+  $('results').onclick = ev => {
+    const t = ev.target.closest('[data-pick]');
+    if (!t) return;
+    const item = scanned[+t.dataset.for], other = item && item.others.find(f => f.id === t.dataset.pick);
+    if (!other) return;
+    Object.assign(item, { id: other.id, name: other.name, number: other.number, image: other.image ? 'https://assets.tcgdex.net/en/' + other.image : '', card: null, finishes: null });
+    $('results').innerHTML = '';
+    drawTray(); fill(item);
+  };
+
+  async function loop(worker) {
+    const mine = ++scanRun;
+    let previous = '', last = '', away = 0, misses = 0;
+    while (alive() && mine === scanRun) {
+      if (video.videoWidth) {
+        const found = await ask(worker, video, video.videoWidth, video.videoHeight, 0.84);
+        if (mine !== scanRun || !alive()) return;
+        const top = found[0];
+        const sure = top && top.score >= SURE.score && margin(found) >= SURE.margin;
+        // the same card counts again only after it has left the picture
+        if (!top || top.score < SURE.empty) { if (++away > 3) last = ''; } else away = 0;
+        if (sure && top.id === previous && top.id !== last) { take(found); last = top.id; misses = 0; }
+        else if (!sure && ++misses === 25) status('Line the card up with the outline and avoid glare.');
+        previous = sure ? top.id : '';
+      }
+      await new Promise(ok => setTimeout(ok, 90));
+    }
   }
 
-  $('again').onclick = () => camera ? loop() : render();
-  const pause = () => { scanRun++; view.querySelector('.finder').classList.remove('live'); $('results').innerHTML = ''; };
-  $('photo').onchange = $('shot').onchange = async ev => {
+  $('photo').onchange = async ev => {
     const file = ev.target.files[0];
     ev.target.value = '';
     if (!file) return;
-    pause();
-    status('Opening the photo…');
+    const resume = ++scanRun; // pause live matching
+    status('Reading the photo…');
     try {
-      const image = await createImageBitmap(file);
-      const mine = scanRun;
-      const hit = await readPhoto(image, image.width, image.height, (i, n) => status(`Reading the photo… step ${i} of ${n}`));
-      if (mine !== scanRun || !alive()) return;
-      if (!hit || !await lookUp(hit)) status('No number found. Fill the picture with the card, avoid glare, or type the number.');
+      const [worker, image] = await Promise.all([getMatcher(), createImageBitmap(file)]);
+      let best = null;
+      for (const share of [1, 0.84, 0.68, 0.55]) {
+        const found = await ask(worker, image, image.width, image.height, share);
+        if (found[0] && (!best || found[0].score > best[0].score)) best = found;
+      }
+      if (resume !== scanRun || !alive()) return;
+      if (best && best[0].score >= SURE.score) take(best);
+      else status('Not recognised. Fill the photo with the card, or type the number.');
     } catch { status('Could not read that photo, or there is no connection.'); }
-    if (alive()) { $('again').hidden = !camera; $('results').scrollIntoView({ block: 'nearest' }); }
+    if (alive() && camera) getMatcher().then(loop);
   };
   $('typed').onsubmit = async ev => {
     ev.preventDefault();
     const text = $('num').value.trim();
     if (!text) return;
-    pause();
-    status('Searching…');
     try {
       const found = await findCards(text);
       if (!alive()) return;
-      status(found.length ? 'Tap your card.' : 'No card with that number.');
-      $('results').innerHTML = `<div class="grid">${found.slice(0, 30).map(c => gridCard(c)).join('')}</div>`;
-      $('again').hidden = !camera;
+      $('results').innerHTML = found.length ? `<div class="grid">${found.slice(0, 30).map(c => gridCard(c)).join('')}</div>` : '<p>No card with that number.</p>';
+      $('results').scrollIntoView({ block: 'nearest' });
     } catch { status('The card database could not be reached.'); }
   };
+  drawTray();
 
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
@@ -442,7 +537,7 @@ async function scan(alive) {
     video.srcObject = stream;
     await video.play();
   } catch {
-    status('No camera access. Allow the camera for this page, or read from a photo.');
+    status('No camera access. Allow the camera for this page, or use a photo.');
     return;
   }
   const track = camera.getVideoTracks()[0];
@@ -467,9 +562,13 @@ async function scan(alive) {
     if (caps.focusMode?.includes('single-shot')) await set({ focusMode: 'single-shot' });
     setTimeout(() => set({ focusMode: 'continuous' }), 1500);
   };
-  status('Loading the reader (slow the first time only)…');
-  getReader().then(() => status('Hold the phone about 20 cm away. Tap the picture to refocus.')).catch(() => {});
-  loop();
+  status('Getting the card pictures ready (about 10 MB, first time only)…');
+  try {
+    const worker = await getMatcher();
+    if (!alive()) return;
+    status('Line a card up with the outline.');
+    loop(worker);
+  } catch { status('The scanner could not load. Check your connection, or type the number.'); }
 }
 
 function validBackup(d) {
@@ -540,6 +639,10 @@ async function render() {
     const saved = await load();
     if (saved) state = saved;
   } catch { toast('Storage is unavailable, changes will not be kept'); }
+  // New cards arrive by themselves: check now and whenever the app comes back to the front.
+  const checkCards = () => getMatcher().then(w => w.postMessage({ refresh: true })).catch(() => {});
+  setTimeout(checkCards, 1500);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkCards(); });
   window.onhashchange = render;
   document.addEventListener('visibilitychange', () => {
     if (location.hash !== '#/scan') return;
