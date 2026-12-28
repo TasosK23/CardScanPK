@@ -382,32 +382,36 @@ function getMatcher(status) {
       if (data.updated) databaseNotice(data.added);
       else if (data.ready) ok(worker);
       else if (data.failed) { worker.terminate(); matcher = null; fail(new Error(data.failed)); }
-      else if (waiting && waiting.job === data.job) waiting.done(data.found);
+      else if (waiting && waiting.job === data.job) waiting.done(data);
     };
     worker.onerror = () => { worker.terminate(); matcher = null; fail(new Error('Scanner could not start')); };
   });
   return matcher;
 }
 
-// The camera frame (or photo) is drawn so the card should cover `share` of the canvas.
-function ask(worker, source, width, height, share) {
+// The whole camera frame (or photo) goes to the worker, which finds the card in it.
+async function ask(worker, source, width, height) {
+  const scale = Math.sqrt(300000 / (width * height));
   const canvas = document.createElement('canvas');
-  canvas.width = 360; canvas.height = 504;
+  canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
   const g = canvas.getContext('2d', { willReadFrequently: true });
-  const area = cardArea(width, height);
-  g.drawImage(source, area.x, area.y, area.w, area.h, 0, 0, 360, 504);
-  const pixels = g.getImageData(0, 0, 360, 504).data;
-  const guide = [360 * (1 - share) / 2, 504 * (1 - share) / 2, 360 * share, 504 * share];
+  g.drawImage(source, 0, 0, canvas.width, canvas.height);
+  const pixels = g.getImageData(0, 0, canvas.width, canvas.height).data;
+  // where the card would be if it were held in the middle
+  const area = cardArea(canvas.width, canvas.height);
+  const guide = [area.x + area.w * 0.08, area.y + area.h * 0.08, area.w * 0.84, area.h * 0.84];
   const job = ++jobs;
-  return new Promise(done => {
-    waiting = { job, done };
-    worker.postMessage({ job, pixels, width: 360, height: 504, guide }, [pixels.buffer]);
-  });
+  const answer = new Promise(done => { waiting = { job, done }; });
+  worker.postMessage({ job, pixels, width: canvas.width, height: canvas.height, guide }, [pixels.buffer]);
+  const { found, box } = await answer;
+  // the box as fractions of the source picture
+  return { found, box: box && [box[0] / canvas.width, box[1] / canvas.height, box[2] / canvas.width, box[3] / canvas.height] };
 }
 const margin = found => found[0].score - (found.find(f => f.name !== found[0].name)?.score || 0);
 
 async function scan(alive) {
   view.innerHTML = `<div class="finder"><video id="video" playsinline muted></video><div class="outline"></div></div>
+    <div class="dim center">Show the card anywhere in the picture, roughly upright.</div>
     <div class="status" id="status" aria-live="polite">Starting camera…</div>
     <div class="row"><button id="torch" hidden>Light</button><button id="zoom" hidden></button></div>
     <div id="tray"></div>
@@ -479,19 +483,29 @@ async function scan(alive) {
     drawTray(); fill(item);
   };
 
+  // Moves the yellow outline onto the card. The video is cropped to fill the frame, so convert.
+  function follow(box) {
+    const outline = view.querySelector('.outline');
+    if (!box) { outline.removeAttribute('style'); return; }
+    const fw = finder.clientWidth, fh = finder.clientHeight, vw = video.videoWidth, vh = video.videoHeight;
+    const scale = Math.max(fw / vw, fh / vh), left = (fw - vw * scale) / 2, top = (fh - vh * scale) / 2;
+    Object.assign(outline.style, { inset: 'auto', left: left + box[0] * vw * scale + 'px', top: top + box[1] * vh * scale + 'px',
+      width: box[2] * vw * scale + 'px', height: box[3] * vh * scale + 'px' });
+  }
   async function loop(worker) {
     const mine = ++scanRun;
     let previous = '', last = '', away = 0, misses = 0;
     while (alive() && mine === scanRun) {
       if (video.videoWidth) {
-        const found = await ask(worker, video, video.videoWidth, video.videoHeight, 0.84);
+        const { found, box } = await ask(worker, video, video.videoWidth, video.videoHeight);
         if (mine !== scanRun || !alive()) return;
+        follow(box && found[0]?.score >= SURE.empty ? box : null);
         const top = found[0];
         const sure = top && top.score >= SURE.score && margin(found) >= SURE.margin;
         // the same card counts again only after it has left the picture
         if (!top || top.score < SURE.empty) { if (++away > 3) last = ''; } else away = 0;
         if (sure && top.id === previous && top.id !== last) { take(found); last = top.id; misses = 0; }
-        else if (!sure && ++misses === 25) status('Line the card up with the outline and avoid glare.');
+        else if (!sure && ++misses === 25) status('Hold the card upright and fully in view, and avoid glare.');
         previous = sure ? top.id : '';
       }
       await new Promise(ok => setTimeout(ok, 90));
@@ -507,12 +521,9 @@ async function scan(alive) {
     try {
       const [worker, image] = await Promise.all([getMatcher(), createImageBitmap(file)]);
       let best = null;
-      for (const share of [1, 0.84, 0.68, 0.55]) {
-        const found = await ask(worker, image, image.width, image.height, share);
-        if (found[0] && (!best || found[0].score > best[0].score)) best = found;
-      }
+      best = (await ask(worker, image, image.width, image.height)).found;
       if (resume !== scanRun || !alive()) return;
-      if (best && best[0].score >= SURE.score) take(best);
+      if (best[0] && best[0].score >= SURE.score) take(best);
       else status('Not recognised. Fill the photo with the card, or type the number.');
     } catch { status('Could not read that photo, or there is no connection.'); }
     if (alive() && camera) getMatcher().then(loop);
@@ -566,7 +577,7 @@ async function scan(alive) {
   try {
     const worker = await getMatcher();
     if (!alive()) return;
-    status('Line a card up with the outline.');
+    status('Show a card to the camera.');
     loop(worker);
   } catch { status('The scanner could not load. Check your connection, or type the number.'); }
 }

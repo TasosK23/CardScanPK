@@ -12,6 +12,7 @@ C = ctypes.CDLL('/tmp/match.so')
 F = ctypes.c_float
 C.describe.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int, F, F, F, F, ctypes.c_void_p]
 C.search.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, F, F, F, F]
+C.box_buffer.restype = ctypes.POINTER(F)
 for name in ('image_buffer', 'card_buffer'):
     getattr(C, name).restype = ctypes.c_void_p
 C.index_buffer.restype = ctypes.POINTER(ctypes.c_int)
@@ -66,6 +67,40 @@ def search(image, n):
     ctypes.memmove(C.image_buffer(), data, len(data))
     C.search(n, w, h, 30, 42, 300, 420)
     return [(C.index_buffer()[i], C.score_buffer()[i]) for i in range(5)]
+
+def anywhere(card, rng):
+    """A camera frame with the card at any size and place on a plain or grainy table."""
+    W, H = 410, 730
+    base = tuple(rng.randrange(20, 220) for _ in range(3))
+    frame = Image.new('RGB', (W, H), base)
+    d = ImageDraw.Draw(frame)
+    for _ in range(300):
+        x, y = rng.randrange(W), rng.randrange(H)
+        d.line([x, y, x + rng.randrange(8, 40), y + rng.randrange(-3, 4)], fill=tuple(max(0, v - rng.randrange(5, 35)) for v in base), width=2)
+    w = int(W * rng.uniform(0.4, 0.85))
+    h = int(w * 88 / 63)
+    small = card.resize((w, h), Image.BICUBIC).convert('RGBA').rotate(rng.uniform(-3, 3), expand=True, resample=Image.BICUBIC)
+    frame.paste(small, (rng.randrange(0, max(1, W - small.width)), rng.randrange(0, max(1, H - small.height))), small)
+    frame = ImageEnhance.Brightness(frame).enhance(rng.uniform(0.7, 1.25))
+    return frame.filter(ImageFilter.GaussianBlur(rng.uniform(0.3, 1.2)))
+
+def follow(image, n):
+    """Same steps as matcher-worker.js: find outlines, recognise what is inside them."""
+    w, h = image.size
+    data = image.convert('RGBA').tobytes()
+    ctypes.memmove(C.image_buffer(), data, len(data))
+    places = [[C.box_buffer()[i * 5 + j] for j in range(4)] for i in range(C.locate(w, h))]
+    gh = min(h, w * 88 / 63)
+    places.append([(w - gh * 63 / 88 * .84) / 2, (h - gh * .84) / 2, gh * 63 / 88 * .84, gh * .84])
+    best = [(-1, -2.0)]
+    for place in places:
+        C.search(n, w, h, *place)
+        found = [(C.index_buffer()[i], C.score_buffer()[i]) for i in range(5)]
+        if found[0][1] > best[0][1]:
+            best = found
+        if best[0][1] >= 0.8:
+            break
+    return best
 
 def main():
     listing = json.loads(fetch(API) or b'[]')
@@ -122,6 +157,24 @@ def main():
             values = sorted(r[k] for r in rows)
             if values:
                 print(f'TEST {label} {what}: ' + ' '.join(f'p{p}={values[min(len(values) - 1, len(values) * p // 100)]}' for p in (1, 5, 10, 50, 90, 95, 99)))
+    # cards anywhere in the frame
+    hit = sure = bad = count = 0
+    spent = 0.0
+    for i, image in list(zip(sample, images))[:250]:
+        if not image:
+            continue
+        frame = anywhere(image, rng)
+        start = time.time()
+        found = follow(frame, len(kept))
+        spent += time.time() - start
+        first, score = found[0]
+        margin = score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0)
+        accepted = score >= 0.66 and margin >= 0.05
+        count += 1
+        hit += kept[first]['name'] == kept[i]['name']
+        sure += accepted and kept[first]['name'] == kept[i]['name']
+        bad += accepted and kept[first]['name'] != kept[i]['name']
+    print(f'TEST anywhere {count} frames: right name {hit / count:.1%}, accepted right {sure / count:.1%}, accepted wrong {bad / count:.1%}, {spent / count * 1000:.0f} ms')
     # pictures that are not in the index at all must not look like a card
     nothing = []
     for _ in range(40):

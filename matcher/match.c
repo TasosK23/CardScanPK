@@ -150,3 +150,87 @@ void search(int n, int w, int h, float x, float y, float cw, float ch) {
     for (int i = 0; i < BEST; i++) { out_index[i] = -1; out_score[i] = -2; }
     for (int i = 0; i < SHORTLIST && short_idx[i] >= 0; i++) keep(out_index, out_score, BEST, short_idx[i], fine[i]);
 }
+
+/* ---- finding the card in the frame ---- */
+#define FOUND 3
+static float ex[MAX_PIXELS], ey[MAX_PIXELS];   /* running totals of edge strength, down columns and along rows */
+static float boxes[FOUND * 5];                 /* x, y, width, height, strength */
+float *box_buffer(void) { return boxes; }
+
+static float fabsf_(float v) { return v < 0 ? -v : v; }
+
+/* Looks for upright card-shaped outlines and leaves the FOUND strongest, different ones in boxes. */
+int locate(int w, int h) {
+    static float gray[MAX_PIXELS];
+    for (int i = 0; i < w * h; i++) gray[i] = 0.299f * image[i * 4] + 0.587f * image[i * 4 + 1] + 0.114f * image[i * 4 + 2];
+    /* ex: vertical edges (card sides), summed from the top. ey: horizontal edges, summed from the left.
+       Strong edges are capped, so one very bright line cannot make up for a missing side. */
+    for (int y = 0; y < h; y++) {
+        float run = 0;
+        for (int x = 0; x < w; x++) {
+            int i = y * w + x;
+            float dx = 0, dy = 0;
+            if (x > 0 && x < w - 1) dx = fabsf_(gray[i + 1] - gray[i - 1]);
+            if (y > 0 && y < h - 1) dy = fabsf_(gray[i + w] - gray[i - w]);
+            if (dx > 40) dx = 40;
+            if (dy > 40) dy = 40;
+            /* a slightly tilted side still counts if the edge is a few pixels off */
+            ex[i] = dx; run += dy; ey[i] = run;
+        }
+    }
+    static float wide[MAX_PIXELS];
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            float m = 0;
+            for (int d = -3; d <= 3; d++)
+                if (x + d >= 0 && x + d < w && ex[y * w + x + d] > m) m = ex[y * w + x + d];
+            wide[y * w + x] = m + (y ? wide[(y - 1) * w + x] : 0);
+        }
+    static float tall[MAX_PIXELS];
+    for (int x = 0; x < w; x++) {
+        for (int y = 0; y < h; y++) {
+            float m = 0;
+            for (int d = -3; d <= 3; d++) {
+                if (y + d < 0 || y + d >= h) continue;
+                int i = (y + d) * w + x;
+                float dy = ey[i] - (x ? ey[i - 1] : 0);
+                if (dy > m) m = dy;
+            }
+            tall[y * w + x] = m + (x ? tall[y * w + x - 1] : 0);
+        }
+    }
+    for (int k = 0; k < FOUND; k++) boxes[k * 5 + 4] = 0;
+    for (float bw = w * 0.26f; bw <= w * 0.97f; bw *= 1.06f) {
+        float bh = bw * 88 / 63;
+        int cw = (int)bw, ch = (int)bh;
+        if (ch >= h - 2) break;
+        for (int y = 1; y + ch < h - 1; y += 4)
+            for (int x = 1; x + cw < w - 1; x += 4) {
+                /* corners are round, so each side is measured without its ends */
+                int mx = cw / 12, my = ch / 12;
+                float left = (wide[(y + ch - my) * w + x] - wide[(y + my) * w + x]) / (ch - 2 * my);
+                float right = (wide[(y + ch - my) * w + x + cw] - wide[(y + my) * w + x + cw]) / (ch - 2 * my);
+                float top = (tall[y * w + x + cw - mx] - tall[y * w + x + mx]) / (cw - 2 * mx);
+                float bottom = (tall[(y + ch) * w + x + cw - mx] - tall[(y + ch) * w + x + mx]) / (cw - 2 * mx);
+                float weakest = left < right ? left : right;
+                if (top < weakest) weakest = top;
+                if (bottom < weakest) weakest = bottom;
+                float s = (left + right + top + bottom) / 4 * 0.5f + weakest * 0.5f;
+                s *= 0.75f + 0.25f * bw / w;       /* prefer the outer border over frames inside the card */
+                if (s <= boxes[(FOUND - 1) * 5 + 4]) continue;
+                /* replace a nearby box, or the weakest one */
+                int at = FOUND - 1;
+                for (int k = 0; k < FOUND; k++) {
+                    float *b = boxes + k * 5;
+                    if (b[4] > 0 && fabsf_(b[0] - x) < b[2] * 0.2f && fabsf_(b[1] - y) < b[3] * 0.2f && fabsf_(b[2] - cw) < b[2] * 0.3f) { at = k; break; }
+                }
+                if (s <= boxes[at * 5 + 4]) continue;
+                for (; at > 0 && boxes[(at - 1) * 5 + 4] < s; at--)
+                    for (int j = 0; j < 5; j++) boxes[at * 5 + j] = boxes[(at - 1) * 5 + j];
+                boxes[at * 5] = x; boxes[at * 5 + 1] = y; boxes[at * 5 + 2] = cw; boxes[at * 5 + 3] = ch; boxes[at * 5 + 4] = s;
+            }
+    }
+    int count = 0;
+    while (count < FOUND && boxes[count * 5 + 4] > 6) count++;
+    return count;
+}
