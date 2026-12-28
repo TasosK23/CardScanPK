@@ -359,10 +359,12 @@ function download(name, text, type) {
 
 async function scan(alive) {
   view.innerHTML = `<h1>Scan</h1>
+    <label class="filebtn main">Take a photo (sharpest)<input type="file" id="shot" accept="image/*" capture="environment"></label>
+    <form class="row" id="typed"><input id="num" placeholder="Or type the number, e.g. 029/086" autocomplete="off" enterkeyhint="search"><button>Find</button></form>
     <div class="finder"><video id="video" playsinline muted></video><div class="laser"></div><div class="mark">card number goes here</div></div>
     <div class="status" id="status" aria-live="polite">Starting camera…</div>
-    <div class="row"><button class="main" id="again" hidden>Scan next</button><button id="torch" hidden>Light</button></div>
-    <label class="filebtn">Read from a photo instead<input type="file" id="photo" accept="image/*"></label>
+    <div class="row"><button class="main" id="again" hidden>Scan next</button><button id="torch" hidden>Light</button><button id="zoom" hidden></button></div>
+    <label class="filebtn">Use a saved photo<input type="file" id="photo" accept="image/*"></label>
     <div id="results"></div>`;
   const $ = id => view.querySelector('#' + id);
   const video = $('video'), status = text => { if (alive()) $('status').textContent = text; };
@@ -389,7 +391,7 @@ async function scan(alive) {
           const hit = await readNumber(video, video.videoWidth, video.videoHeight, attempt);
           if (mine !== scanRun || !alive()) return;
           if (hit && await lookUp(hit)) break;
-          status(attempt > 14 ? 'Still looking. Try more light, hold steady, or use Search.' : 'Looking for the number…');
+          status(attempt > 8 ? 'Still looking. Press Take a photo, or type the number.' : 'Looking for the number…');
         }
       } catch {
         status('The reader or card database could not be reached. Check your connection.');
@@ -402,24 +404,35 @@ async function scan(alive) {
   }
 
   $('again').onclick = () => camera ? loop() : render();
-  $('photo').onchange = async ev => {
+  const pause = () => { scanRun++; view.querySelector('.finder').classList.remove('live'); $('results').innerHTML = ''; };
+  $('photo').onchange = $('shot').onchange = async ev => {
     const file = ev.target.files[0];
     ev.target.value = '';
     if (!file) return;
-    scanRun++; // pause live reading
-    view.querySelector('.finder').classList.remove('live');
-    $('results').innerHTML = '';
-    status('Reading the photo…');
+    pause();
+    status('Opening the photo…');
     try {
       const image = await createImageBitmap(file);
-      let done = false;
-      for (let attempt = 0; attempt < 6 && !done && alive(); attempt++) {
-        const hit = await readNumber(image, image.width, image.height, attempt);
-        if (hit) done = await lookUp(hit);
-      }
-      if (!done) status('No number found. Crop the photo to the card edges, or use Search.');
-    } catch { status('Could not read that photo.'); }
-    if (alive() && camera) $('again').hidden = false;
+      const mine = scanRun;
+      const hit = await readPhoto(image, image.width, image.height, (i, n) => status(`Reading the photo… step ${i} of ${n}`));
+      if (mine !== scanRun || !alive()) return;
+      if (!hit || !await lookUp(hit)) status('No number found. Fill the picture with the card, avoid glare, or type the number.');
+    } catch { status('Could not read that photo, or there is no connection.'); }
+    if (alive()) { $('again').hidden = !camera; $('results').scrollIntoView({ block: 'nearest' }); }
+  };
+  $('typed').onsubmit = async ev => {
+    ev.preventDefault();
+    const text = $('num').value.trim();
+    if (!text) return;
+    pause();
+    status('Searching…');
+    try {
+      const found = await findCards(text);
+      if (!alive()) return;
+      status(found.length ? 'Tap your card.' : 'No card with that number.');
+      $('results').innerHTML = `<div class="grid">${found.slice(0, 30).map(c => gridCard(c)).join('')}</div>`;
+      $('again').hidden = !camera;
+    } catch { status('The card database could not be reached.'); }
   };
 
   try {
@@ -438,7 +451,24 @@ async function scan(alive) {
     $('torch').hidden = false;
     $('torch').onclick = () => { on = !on; track.applyConstraints({ advanced: [{ torch: on }] }).catch(() => {}); };
   }
-  status('Fill the frame with the card');
+  // Keep refocusing, and zoom in so the card can be held far enough to be sharp.
+  const caps = track.getCapabilities?.() || {};
+  const set = what => track.applyConstraints({ advanced: [what] }).catch(() => {});
+  if (caps.focusMode?.includes('continuous')) set({ focusMode: 'continuous' });
+  if (caps.zoom?.max >= 1.5) {
+    const levels = [2, 3, 1].filter(z => z >= caps.zoom.min && z <= caps.zoom.max);
+    let level = 0;
+    const zoom = () => { set({ zoom: levels[level] }); $('zoom').textContent = `Zoom ${levels[level]}x`; };
+    $('zoom').hidden = false;
+    $('zoom').onclick = () => { level = (level + 1) % levels.length; zoom(); };
+    zoom();
+  }
+  video.onclick = async () => {
+    if (caps.focusMode?.includes('single-shot')) await set({ focusMode: 'single-shot' });
+    setTimeout(() => set({ focusMode: 'continuous' }), 1500);
+  };
+  status('Loading the reader (slow the first time only)…');
+  getReader().then(() => status('Hold the phone about 20 cm away. Tap the picture to refocus.')).catch(() => {});
   loop();
 }
 

@@ -3,7 +3,9 @@ const OCR_CDN = 'https://cdn.jsdelivr.net/npm/';
 let camera = null, ocrWorker = null, scanRun = 0;
 
 function parseNumber(text) {
-  const m = String(text).toUpperCase().match(/((?:TG|GG|SV|RC)?\d{1,3})\s*\/\s*((?:TG|GG|SV|RC)?\d{2,3})(?!\d)/);
+  // Letters O and I next to digits are misread zeros and ones.
+  const clean = String(text).toUpperCase().replace(/(?<=[\d\/])O|O(?=[\d\/])/g, '0').replace(/(?<=[\d\/])I|I(?=[\d\/])/g, '1');
+  const m = clean.match(/((?:TG|GG|SV|RC)?\d{1,3})\s*\/\s*((?:TG|GG|SV|RC)?\d{2,3})(?!\d)/);
   return m ? { number: m[1], total: m[2] } : null;
 }
 
@@ -30,14 +32,14 @@ function getReader() {
   return ocrWorker;
 }
 
-// Cuts out part of the card, enlarges it and turns it into high-contrast grey.
-function crop(source, area, part, invert) {
-  const [x, y, w, h] = part;
+// Cuts out a rectangle, resizes it and turns it into high-contrast grey.
+function prep(source, rect, outWidth, invert) {
+  const [x, y, w, h] = rect;
   const canvas = document.createElement('canvas');
-  canvas.width = 1200;
-  canvas.height = Math.round(1200 * (area.h * h) / (area.w * w));
+  canvas.width = outWidth;
+  canvas.height = Math.round(outWidth * h / w);
   const g = canvas.getContext('2d', { willReadFrequently: true });
-  g.drawImage(source, area.x + area.w * x, area.y + area.h * y, area.w * w, area.h * h, 0, 0, canvas.width, canvas.height);
+  g.drawImage(source, x, y, w, h, 0, 0, canvas.width, canvas.height);
   const img = g.getImageData(0, 0, canvas.width, canvas.height), d = img.data;
   for (let i = 0; i < d.length; i += 4) {
     let v = (d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11 - 128) * 1.5 + 128;
@@ -47,8 +49,6 @@ function crop(source, area, part, invert) {
   g.putImageData(img, 0, 0);
   return canvas;
 }
-// The number is bottom left on newer cards and bottom right on older ones.
-const PARTS = [[0, 0.88, 0.55, 0.12], [0.45, 0.88, 0.55, 0.12], [0, 0.82, 1, 0.18]];
 
 // Largest centred rectangle with the shape of a card.
 function cardArea(width, height) {
@@ -57,11 +57,38 @@ function cardArea(width, height) {
     ? { x: (width - height * ratio) / 2, y: 0, w: height * ratio, h: height }
     : { x: 0, y: (height - width / ratio) / 2, w: width, h: width / ratio };
 }
-async function readNumber(source, width, height, attempt) {
+// The number is bottom left on newer cards and bottom right on older ones.
+const PARTS = [[0, 0.86, 0.55, 0.14], [0.45, 0.86, 0.55, 0.14], [0, 0.78, 1, 0.22]];
+function partRect(width, height, part) {
+  const a = cardArea(width, height), [x, y, w, h] = PARTS[part];
+  return [a.x + a.w * x, a.y + a.h * y, a.w * w, a.h * h];
+}
+
+async function readRect(source, rect, outWidth, invert) {
   const reader = await getReader();
-  const canvas = crop(source, cardArea(width, height), PARTS[attempt % PARTS.length], attempt % 6 >= 3);
-  const { data } = await reader.recognize(canvas);
+  const { data } = await reader.recognize(prep(source, rect, outWidth, invert));
   return parseNumber(data.text);
+}
+
+// Live video: one corner per frame.
+function readNumber(source, width, height, attempt) {
+  return readRect(source, partRect(width, height, attempt % PARTS.length), 1200, attempt % 6 >= 3);
+}
+
+// A still photo: the card can be anywhere, so also search the whole picture and overlapping tiles.
+async function readPhoto(source, width, height, progress) {
+  const jobs = [[partRect(width, height, 0), 1200], [partRect(width, height, 1), 1200],
+    [[0, 0, width, height], Math.min(2000, width)]];
+  for (const y of [0.625, 0.5, 0.75, 0.375, 0.25]) {
+    for (const x of [0, 0.25, 0.5]) jobs.push([[width * x, height * y, width * 0.5, height * 0.25], 1400]);
+  }
+  for (let i = 0; i < jobs.length * 2; i++) {
+    progress(i + 1, jobs.length * 2);
+    const [rect, out] = jobs[i % jobs.length];
+    const hit = await readRect(source, rect, out, i >= jobs.length);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 function stopCamera() {
