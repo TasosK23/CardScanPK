@@ -66,7 +66,7 @@ async function loadExtras() {
     fetch('https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR').then(r => r.ok ? r.json() : null).then(d => { if (d?.rates?.EUR) state.rate = d.rates.EUR; }).catch(() => {})
   ]);
 }
-const allFinishes = card => [...finishesOf(card), ...extraFinishes(card, extras)];
+const allFinishes = card => choicesFor(card, extras);
 async function refresh(force) {
   const stale = state.cards.filter(e => e.finishKey !== 'other' && (force || Date.now() - e.checked > 12 * 3600e3));
   let failed = 0;

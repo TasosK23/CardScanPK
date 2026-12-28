@@ -26,7 +26,29 @@ function finishesOf(card) {
 // Name + number without leading zeros; must match card_key() in tools/build_variants.py.
 function cardKey(name, number, total) {
   const strip = s => String(s).trim().toUpperCase().replace(/^([A-Z]*)0+(?=\d)/, '$1');
-  return String(name).toLowerCase().replace(/[^a-z0-9]/g, '') + '|' + strip(number) + '/' + strip(total);
+  return plain(name) + '|' + strip(number) + '/' + strip(total);
+}
+// Must match plain() in tools/build_variants.py.
+function plain(text) {
+  return String(text).replace(/\([^)]*\)/g, '').normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+// The finishes to offer. When the card database has no real finish data for a card, TCGplayer's printings replace its guess.
+function choicesFor(card, data) {
+  const extra = extraFinishes(card, data);
+  let listed = finishesOf(card);
+  const detailed = card.variants_detailed;
+  const guessed = !detailed || !detailed.length || detailed.every(v => v.variantId === 'generated' && !v.pricing);
+  const total = card.set && card.set.cardCount && card.set.cardCount.official;
+  const printings = guessed && data && data.base && total && data.base[cardKey(card.name, card.localId, total) + '|' + plain(card.set.name)];
+  if (printings) {
+    listed = printings.map(v => ({ key: 'tp' + v.id + v.print, label: v.print, type: 'extra', extra: true, usd: v.usd }));
+  }
+  const all = [...listed, ...extra.filter(e => !listed.some(l => l.key === e.key))];
+  // Two choices must never look the same.
+  const count = {};
+  all.forEach(f => { count[f.label] = (count[f.label] || 0) + 1; });
+  return all.map(f => count[f.label] > 1 ? { ...f, label: `${f.label} #${f.extra ? f.key.match(/\d+/)[0] : all.indexOf(f) + 1}` } : f);
 }
 
 // Special versions that TCGdex does not list, priced from TCGplayer (US dollars).
@@ -35,7 +57,8 @@ function extraFinishes(card, data) {
   if (!data || !total) return [];
   const known = new Set((card.variants_detailed || []).map(v => v.thirdParty && v.thirdParty.tcgplayer).filter(Boolean));
   const promo = /^[A-Za-z]+\d/.test(card.localId) ? data.cards[cardKey(card.name, card.localId, '')] : null;
-  return [...(data.cards[cardKey(card.name, card.localId, total)] || []), ...(promo || [])].filter(v => !known.has(v.id)).map(v => ({
+  const alternate = /^\d+$/.test(card.localId) ? data.cards[cardKey(card.name, card.localId + 'A', total)] : null;
+  return [...(data.cards[cardKey(card.name, card.localId, total)] || []), ...(alternate || []), ...(promo || [])].filter(v => !known.has(v.id)).map(v => ({
     key: 'tp' + v.id + v.print, label: `${v.tag || v.set} (${v.tag ? v.set + ', ' : ''}${v.print})`,
     type: 'extra', extra: true, usd: v.usd }));
 }
