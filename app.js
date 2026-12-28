@@ -372,7 +372,7 @@ function databaseNotice(added) {
 }
 
 // Picture matching runs in a worker; scanned cards wait here until you add them.
-const SURE = { score: 0.66, margin: 0.05, empty: 0.5 };
+const SURE = { score: 0.68, margin: 0.05, empty: 0.5 };
 let matcher = null, waiting = null, jobs = 0, scanned = [];
 
 function getMatcher(status) {
