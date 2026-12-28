@@ -34,8 +34,9 @@ function extraFinishes(card, data) {
   const total = card.set && card.set.cardCount && card.set.cardCount.official;
   if (!data || !total) return [];
   const known = new Set((card.variants_detailed || []).map(v => v.thirdParty && v.thirdParty.tcgplayer).filter(Boolean));
-  return (data.cards[cardKey(card.name, card.localId, total)] || []).filter(v => !known.has(v.id)).map(v => ({
-    key: 'tp' + v.id + v.print, label: `${v.tag} (${v.set}${v.print === 'Holofoil' ? '' : ', ' + v.print})`,
+  const promo = /^[A-Za-z]+\d/.test(card.localId) ? data.cards[cardKey(card.name, card.localId, '')] : null;
+  return [...(data.cards[cardKey(card.name, card.localId, total)] || []), ...(promo || [])].filter(v => !known.has(v.id)).map(v => ({
+    key: 'tp' + v.id + v.print, label: `${v.tag || v.set} (${v.tag ? v.set + ', ' : ''}${v.print})`,
     type: 'extra', extra: true, usd: v.usd }));
 }
 

@@ -18,9 +18,12 @@ def get(url):
 
 def card_key(name, number):
     """Same rule as cardKey() in prices.js: name + number without leading zeros."""
-    left, right = number.split('/', 1)
+    left, _, right = number.partition('/')
     strip = lambda s: re.sub(r'^([A-Z]*)0+(?=\d)', r'\1', s.strip().upper())
     return re.sub(r'[^a-z0-9]', '', name.lower()) + '|' + strip(left) + '/' + strip(right)
+
+# Groups that sell separate (stamped, reprinted) copies of a card, even without a label in the title.
+SPECIAL_GROUPS = re.compile(r'prize pack|deck exclusive|blister|league|championship cards|miscellaneous|promo', re.I)
 
 def variants_of(group_name, products, prices):
     """Returns (card key, entry) pairs for products whose title names a special version."""
@@ -32,7 +35,10 @@ def variants_of(group_name, products, prices):
         number = next((d['value'] for d in product.get('extendedData', []) if d['name'] == 'Number'), '')
         tags = re.findall(r'\(([^)]*)\)', product['name'])
         tags = [t for t in tags if not re.fullmatch(r'[#\d/ ]+', t)]
-        if '/' not in number or not tags:
+        special = bool(SPECIAL_GROUPS.search(group_name))
+        # Numbers without a total are only safe to match when they carry a prefix, like SWSH050.
+        numbered = '/' in number or (special and re.match(r'[A-Za-z]+\d', number))
+        if not numbered or not (tags or special):
             continue
         name = re.split(r'\s+-\s+[A-Z]*\d|\s*[\(\[]', product['name'])[0]
         for price in by_id.get(product['productId'], []):
