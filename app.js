@@ -222,11 +222,10 @@ async function cardPage(alive, id) {
   const card = await api('/cards/' + encodeURIComponent(id));
   if (!alive()) return;
   const finishes = finishesOf(card);
-  const pick = { finish: finishes[0] ? finishes[0].key : 'other', condition: state.settings.condition };
+  const pick = { finish: finishes[0].key, condition: state.settings.condition };
   view.innerHTML = `${card.image ? `<img class="hero" draggable="false" alt="${esc(card.name)}" src="${esc(card.image)}/high.webp">` : ''}
     <h1>${esc(card.name)} ${(card.types || []).map(t => `<span class="badge" style="background:${TYPE_HUES[t] || '#d6d3d1'}">${esc(t)}</span>`).join('')}</h1><div class="dim">${esc(card.set.name)} · #${esc(card.localId)} · ${esc(card.rarity || '')}</div>
-    <label>Finish</label>${chips('finish', [...finishes.map(f => [f.key, f.label]), ['other', 'Other']], pick.finish)}
-    <input id="other" placeholder="Type the finish" hidden>
+    <label>Finish</label>${chips('finish', finishes.map(f => [f.key, f.label]), pick.finish)}
     <label>Condition</label>${chips('condition', CONDITIONS.map(c => [c, c]), pick.condition)}
     <div class="box"><div class="dim">Estimated value of one copy</div><div class="big" id="value"></div></div>
     <label for="qty">Quantity</label>${stepper(1)}
@@ -238,7 +237,6 @@ async function cardPage(alive, id) {
   tilt(view.querySelector('.hero'));
   const chosen = () => finishes.find(f => f.key === pick.finish);
   const show = () => {
-    document.getElementById('other').hidden = pick.finish !== 'other';
     const value = document.getElementById('value');
     countTo(value, estimate(basePrice(card, chosen(), cur()), pick.condition, state.settings.percent));
     value.style.color = HUES[pick.condition];
@@ -248,15 +246,14 @@ async function cardPage(alive, id) {
   show();
   document.getElementById('add').onclick = () => {
     const finish = chosen();
-    const label = finish ? finish.label : document.getElementById('other').value.trim();
-    if (!label) return toast('Type the finish first');
+    const label = finish.label;
     const qty = Math.min(999, Math.max(1, Math.floor(+document.getElementById('qty').value) || 1));
     const folder = document.getElementById('folder').value;
     const same = state.cards.find(e => e.id === id && e.finish === label && e.condition === pick.condition && e.folder === folder);
     if (same) same.qty += qty;
     else state.cards.push({ uid: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), id, name: card.name,
       set: card.set.name, setId: card.set.id, number: card.localId, rarity: card.rarity || '', image: card.image || '',
-      finishKey: finish ? finish.key : 'other', finish: label, condition: pick.condition, language: 'English',
+      finishKey: finish.key, finish: label, condition: pick.condition, language: 'English',
       qty, folder, added: Date.now(), checked: Date.now(), price: prices(card, finish) });
     save();
     buzz(40);
