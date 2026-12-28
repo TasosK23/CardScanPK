@@ -1,0 +1,365 @@
+const API = 'https://api.tcgdex.net/v2/en';
+const view = document.getElementById('view');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today = () => new Date().toLocaleDateString('sv');
+
+// ---------- storage (IndexedDB, one record) ----------
+const blank = () => ({ cards: [], wishlist: [], folders: ['My binder'], history: [],
+  settings: { currency: 'eur', condition: 'Near Mint', percent: { ...DEFAULT_PERCENT } } });
+let state = blank(), db;
+
+function openDb() {
+  return new Promise((ok, fail) => {
+    const req = indexedDB.open('cardscannerpk', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('state');
+    req.onsuccess = () => ok(req.result);
+    req.onerror = () => fail(req.error);
+  });
+}
+function load() {
+  return new Promise(ok => {
+    const req = db.transaction('state').objectStore('state').get('main');
+    req.onsuccess = () => ok(req.result);
+    req.onerror = () => ok(null);
+  });
+}
+function save() {
+  snapshot();
+  if (!db) return;
+  const tx = db.transaction('state', 'readwrite');
+  tx.objectStore('state').put(state, 'main');
+  tx.onerror = () => toast('Could not save');
+}
+
+// ---------- values ----------
+const cur = () => state.settings.currency;
+const money = n => n == null ? 'No price' : (cur() === 'eur' ? '€' : '$') + n.toFixed(2);
+const unit = (e, c = cur()) => estimate(e.price[c], e.condition, state.settings.percent);
+const total = (list, c = cur()) => list.reduce((sum, e) => sum + (unit(e, c) || 0) * e.qty, 0);
+function snapshot() {
+  const point = { date: today(), eur: total(state.cards, 'eur'), usd: total(state.cards, 'usd') };
+  const last = state.history[state.history.length - 1];
+  if (last && last.date === point.date) Object.assign(last, point);
+  else if (state.cards.length) state.history.push(point);
+}
+
+// ---------- network ----------
+const memo = new Map();
+async function api(path) {
+  if (memo.has(path)) return memo.get(path);
+  const res = await fetch(API + path);
+  if (!res.ok) throw new Error('Server answered ' + res.status);
+  const data = await res.json();
+  memo.set(path, data);
+  return data;
+}
+function prices(card, finish) {
+  return { eur: basePrice(card, finish, 'eur'), usd: basePrice(card, finish, 'usd') };
+}
+async function refresh(force) {
+  const stale = state.cards.filter(e => e.finishKey !== 'other' && (force || Date.now() - e.checked > 12 * 3600e3));
+  let failed = 0;
+  for (const id of new Set(stale.map(e => e.id))) {
+    try {
+      memo.delete('/cards/' + id);
+      const card = await api('/cards/' + encodeURIComponent(id));
+      for (const e of state.cards.filter(x => x.id === id && x.finishKey !== 'other')) {
+        const finish = finishesOf(card).find(f => f.key === e.finishKey || f.label === e.finish);
+        e.price = prices(card, finish);
+        e.checked = Date.now();
+      }
+    } catch { failed++; }
+  }
+  if (stale.length) save();
+  return failed;
+}
+
+// ---------- shared pieces ----------
+let toastTimer;
+function toast(text) {
+  const el = document.getElementById('toast');
+  el.textContent = text;
+  el.style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.style.display = 'none', 2000);
+}
+const thumb = image => image ? `<img class="thumb" loading="lazy" alt="" src="${esc(image)}/low.webp">` : '<span class="thumb"></span>';
+const entryRow = e => `<a class="box row" href="#/entry/${esc(e.uid)}">${thumb(e.image)}
+  <span class="grow"><b>${esc(e.name)}</b><br><span class="dim">${esc(e.set)} · ${esc(e.number)}<br>${esc(e.finish)} · ${esc(e.condition)} · ×${e.qty}</span></span>
+  <b>${money(unit(e) == null ? null : unit(e) * e.qty)}</b></a>`;
+const gridCard = (c, missing) => `<a href="#/card/${esc(c.id)}" class="${missing ? 'missing' : ''}">
+  ${c.image ? `<img loading="lazy" alt="" src="${esc(c.image)}/low.webp">` : '<div class="ph"></div>'}${esc(c.name)} #${esc(c.localId)}</a>`;
+const chips = (name, items, chosen) => `<div class="chips" data-group="${name}">${items.map(([v, label]) =>
+  `<button type="button" data-v="${esc(v)}" class="${v === chosen ? 'on' : ''}">${esc(label)}</button>`).join('')}</div>`;
+function onChips(name, fn) {
+  const group = view.querySelector(`[data-group="${name}"]`);
+  group.onclick = ev => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    group.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+    fn(b.dataset.v);
+  };
+}
+const options = (list, chosen) => list.map(v => `<option ${v === chosen ? 'selected' : ''}>${esc(v)}</option>`).join('');
+
+// ---------- screens ----------
+function home() {
+  const points = state.history.map(p => p[cur()]);
+  const max = Math.max(...points, 1);
+  const line = points.map((v, i) => `${i * 300 / (points.length - 1)},${85 - v / max * 80}`).join(' ');
+  const best = [...state.cards].sort((a, b) => (unit(b) || 0) - (unit(a) || 0)).slice(0, 3);
+  const recent = [...state.cards].sort((a, b) => b.added - a.added).slice(0, 3);
+  const count = state.cards.reduce((n, e) => n + e.qty, 0);
+  const unpriced = state.cards.filter(e => e.price[cur()] == null).length;
+  view.innerHTML = `<h1>My collection</h1>
+    <div class="big">${money(total(state.cards))}</div>
+    <div class="dim">Estimated value of ${count} card${count === 1 ? '' : 's'}${unpriced ? ` (${unpriced} without a price)` : ''}</div>
+    ${points.length > 1 ? `<div class="box"><div class="dim">Value over time</div><svg viewBox="0 0 300 90" preserveAspectRatio="none"><polyline fill="none" stroke="#ffcb3d" stroke-width="2" points="${line}"/></svg></div>` : ''}
+    ${state.cards.length ? `<h2>Most valuable</h2>${best.map(entryRow).join('')}<h2>Recently added</h2>${recent.map(entryRow).join('')}`
+      : '<a class="box" href="#/search">No cards yet. Tap here to search and add your first one.</a>'}`;
+}
+
+let lastQuery = '';
+function search() {
+  view.innerHTML = `<h1>Search</h1>
+    <form id="f"><input id="q" placeholder="Name, or number like 136/189" value="${esc(lastQuery)}"><label></label><button class="main">Search</button></form>
+    <p><a class="box" href="#/sets">Browse sets</a></p><div id="results"></div>`;
+  const out = document.getElementById('results');
+  const run = async () => {
+    lastQuery = document.getElementById('q').value.trim();
+    if (!lastQuery) return;
+    out.textContent = 'Searching…';
+    try {
+      const found = await findCards(lastQuery);
+      out.innerHTML = found.length
+        ? `<div class="dim">${found.length} found${found.length > 60 ? ', showing 60. Add the number to narrow it.' : ''}</div><div class="grid">${found.slice(0, 60).map(c => gridCard(c)).join('')}</div>`
+        : 'No cards found.';
+    } catch { out.textContent = 'Could not reach the card database. Check your connection and try again.'; }
+  };
+  document.getElementById('f').onsubmit = ev => { ev.preventDefault(); run(); };
+  if (lastQuery) run();
+}
+async function findCards(q) {
+  const m = q.match(/^([A-Za-z]{0,4}\d{1,4})\s*(?:\/\s*[A-Za-z]{0,4}(\d{1,4}))?$/);
+  if (!m) return api('/cards?name=' + encodeURIComponent(q));
+  const ids = [...new Set([m[1].toUpperCase(), /^\d+$/.test(m[1]) ? m[1].padStart(3, '0') : m[1], /^\d+$/.test(m[1]) ? String(+m[1]) : m[1]])];
+  let cards = (await Promise.all(ids.map(n => api('/cards?localId=eq:' + encodeURIComponent(n))))).flat();
+  if (m[2]) {
+    const sets = await api('/sets');
+    const match = new Set(sets.filter(s => s.cardCount && s.cardCount.official === +m[2]).map(s => s.id));
+    cards = cards.filter(c => match.has(c.id.slice(0, c.id.lastIndexOf('-'))));
+  }
+  return cards;
+}
+
+async function sets(alive) {
+  view.innerHTML = '<h1>Sets</h1><input id="filter" placeholder="Filter sets"><div id="list">Loading…</div>';
+  const list = document.getElementById('list');
+  const all = [...await api('/sets')].reverse();
+  if (!alive()) return;
+  const draw = text => list.innerHTML = all.filter(s => s.name.toLowerCase().includes(text.toLowerCase())).map(s => {
+    const owned = new Set(state.cards.filter(e => e.setId === s.id).map(e => e.id)).size;
+    return `<a class="box" href="#/set/${esc(s.id)}"><b>${esc(s.name)}</b><br><span class="dim">${owned} of ${s.cardCount.total} owned</span></a>`;
+  }).join('');
+  document.getElementById('filter').oninput = ev => draw(ev.target.value);
+  draw('');
+}
+async function setPage(alive, id) {
+  view.innerHTML = 'Loading…';
+  const set = await api('/sets/' + encodeURIComponent(id));
+  if (!alive()) return;
+  const owned = new Set(state.cards.map(e => e.id));
+  view.innerHTML = `<h1>${esc(set.name)}</h1><div class="dim">${set.cards.filter(c => owned.has(c.id)).length} of ${set.cards.length} owned. Missing cards are faded.</div>
+    <div class="grid">${set.cards.map(c => gridCard(c, !owned.has(c.id))).join('')}</div>`;
+}
+
+async function cardPage(alive, id) {
+  view.innerHTML = 'Loading…';
+  memo.delete('/cards/' + id); // always look finishes and prices up live
+  const card = await api('/cards/' + encodeURIComponent(id));
+  if (!alive()) return;
+  const finishes = finishesOf(card);
+  const pick = { finish: finishes[0] ? finishes[0].key : 'other', condition: state.settings.condition };
+  view.innerHTML = `${card.image ? `<img class="hero" alt="" src="${esc(card.image)}/high.webp">` : ''}
+    <h1>${esc(card.name)}</h1><div class="dim">${esc(card.set.name)} · #${esc(card.localId)} · ${esc(card.rarity || '')}</div>
+    <label>Finish</label>${chips('finish', [...finishes.map(f => [f.key, f.label]), ['other', 'Other']], pick.finish)}
+    <input id="other" placeholder="Type the finish" hidden>
+    <label>Condition</label>${chips('condition', CONDITIONS.map(c => [c, c]), pick.condition)}
+    <div class="box"><div class="dim">Estimated value of one copy</div><div class="big" id="value"></div></div>
+    <label for="qty">Quantity</label><input id="qty" type="number" min="1" max="999" value="1">
+    <label for="folder">Folder</label><select id="folder">${options(state.folders)}</select>
+    <label></label><button class="main" id="add">Add to collection</button>
+    <label></label><button id="wish">${state.wishlist.some(w => w.id === id) ? 'Remove from wishlist' : 'Add to wishlist'}</button>`;
+  const chosen = () => finishes.find(f => f.key === pick.finish);
+  const show = () => {
+    document.getElementById('other').hidden = pick.finish !== 'other';
+    document.getElementById('value').textContent = money(estimate(basePrice(card, chosen(), cur()), pick.condition, state.settings.percent));
+  };
+  onChips('finish', v => { pick.finish = v; show(); });
+  onChips('condition', v => { pick.condition = v; show(); });
+  show();
+  document.getElementById('add').onclick = () => {
+    const finish = chosen();
+    const label = finish ? finish.label : document.getElementById('other').value.trim();
+    if (!label) return toast('Type the finish first');
+    const qty = Math.min(999, Math.max(1, Math.floor(+document.getElementById('qty').value) || 1));
+    const folder = document.getElementById('folder').value;
+    const same = state.cards.find(e => e.id === id && e.finish === label && e.condition === pick.condition && e.folder === folder);
+    if (same) same.qty += qty;
+    else state.cards.push({ uid: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), id, name: card.name,
+      set: card.set.name, setId: card.set.id, number: card.localId, rarity: card.rarity || '', image: card.image || '',
+      finishKey: finish ? finish.key : 'other', finish: label, condition: pick.condition, language: 'English',
+      qty, folder, added: Date.now(), checked: Date.now(), price: prices(card, finish) });
+    save();
+    toast('Added');
+  };
+  document.getElementById('wish').onclick = ev => {
+    const i = state.wishlist.findIndex(w => w.id === id);
+    if (i >= 0) state.wishlist.splice(i, 1);
+    else state.wishlist.push({ id, name: card.name, localId: card.localId, image: card.image || '' });
+    ev.target.textContent = i >= 0 ? 'Add to wishlist' : 'Remove from wishlist';
+    save();
+  };
+}
+
+function entryPage(alive, uid) {
+  const e = state.cards.find(x => x.uid === uid);
+  if (!e) return location.hash = '#/collection';
+  view.innerHTML = `<h1>${esc(e.name)}</h1><div class="dim">${esc(e.set)} · #${esc(e.number)} · ${esc(e.finish)} · ${esc(e.rarity)}</div>
+    <div class="box"><div class="dim">Estimated value of one copy</div><div class="big" id="value">${money(unit(e))}</div></div>
+    <label for="cond">Condition</label><select id="cond">${options(CONDITIONS, e.condition)}</select>
+    <label for="qty">Quantity</label><input id="qty" type="number" min="1" max="999" value="${e.qty}">
+    <label for="folder">Folder</label><select id="folder">${options(state.folders, e.folder)}</select>
+    <p><a class="box" href="#/card/${esc(e.id)}">View card, or add another finish</a></p>
+    <button id="remove">Remove from collection</button>`;
+  view.querySelector('#cond').onchange = ev => { e.condition = ev.target.value; save(); document.getElementById('value').textContent = money(unit(e)); };
+  view.querySelector('#qty').onchange = ev => { e.qty = Math.min(999, Math.max(1, Math.floor(+ev.target.value) || 1)); ev.target.value = e.qty; save(); };
+  view.querySelector('#folder').onchange = ev => { e.folder = ev.target.value; save(); };
+  view.querySelector('#remove').onclick = () => {
+    if (!confirm('Remove this card?')) return;
+    state.cards = state.cards.filter(x => x !== e);
+    save();
+    location.hash = '#/collection';
+  };
+}
+
+const filters = { folder: 'All', sort: 'Newest', text: '' };
+const SORTS = { Newest: (a, b) => b.added - a.added, Value: (a, b) => (unit(b) || 0) * b.qty - (unit(a) || 0) * a.qty,
+  Name: (a, b) => a.name.localeCompare(b.name), Set: (a, b) => a.set.localeCompare(b.set) || String(a.number).localeCompare(String(b.number), undefined, { numeric: true }) };
+function collection() {
+  if (filters.folder !== 'All' && !state.folders.includes(filters.folder)) filters.folder = 'All';
+  view.innerHTML = `<h1>Collection</h1>
+    ${chips('folder', ['All', ...state.folders].map(f => [f, f]), filters.folder)}
+    <label for="text">Filter</label><input id="text" value="${esc(filters.text)}" placeholder="Name or set">
+    <label for="sort">Sort by</label><select id="sort">${options(Object.keys(SORTS), filters.sort)}</select>
+    <div id="list"></div>
+    <h2>Folders</h2><div class="row"><input id="newFolder" placeholder="New folder name"><button id="addFolder">Add folder</button></div>
+    <label></label><button id="delFolder">Delete selected folder</button>
+    <h2>Wishlist</h2>${state.wishlist.length ? `<div class="grid">${state.wishlist.map(c => gridCard(c)).join('')}</div>` : '<div class="dim">Empty</div>'}
+    <h2>Export</h2><button id="csv">Export CSV</button>`;
+  const draw = () => {
+    const t = filters.text.toLowerCase();
+    const list = state.cards.filter(e => (filters.folder === 'All' || e.folder === filters.folder) && (e.name + ' ' + e.set).toLowerCase().includes(t)).sort(SORTS[filters.sort]);
+    document.getElementById('list').innerHTML = `<div class="dim">${money(total(list))} in this view</div>` + list.map(entryRow).join('');
+  };
+  draw();
+  onChips('folder', v => { filters.folder = v; draw(); });
+  view.querySelector('#text').oninput = ev => { filters.text = ev.target.value; draw(); };
+  view.querySelector('#sort').onchange = ev => { filters.sort = ev.target.value; draw(); };
+  view.querySelector('#addFolder').onclick = () => {
+    const name = document.getElementById('newFolder').value.trim();
+    if (!name || name === 'All' || state.folders.includes(name)) return toast('Choose a new name');
+    state.folders.push(name); save(); collection();
+  };
+  view.querySelector('#delFolder').onclick = () => {
+    const name = filters.folder;
+    if (name === 'All' || state.folders.length === 1) return toast('Select a folder, and keep at least one');
+    if (!confirm(`Delete "${name}"? Its cards move to another folder.`)) return;
+    state.folders = state.folders.filter(f => f !== name);
+    state.cards.forEach(e => { if (e.folder === name) e.folder = state.folders[0]; });
+    save(); collection();
+  };
+  view.querySelector('#csv').onclick = () => {
+    const head = ['Name', 'Set', 'Number', 'Rarity', 'Finish', 'Condition', 'Language', 'Quantity', 'Folder', 'Value EUR', 'Value USD'];
+    const rows = state.cards.map(e => [e.name, e.set, e.number, e.rarity, e.finish, e.condition, e.language, e.qty, e.folder,
+      unit(e, 'eur')?.toFixed(2), unit(e, 'usd')?.toFixed(2)]);
+    download('cards.csv', [head, ...rows].map(r => r.map(csvCell).join(',')).join('\n'), 'text/csv');
+  };
+}
+function download(name, text, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+function scan() {
+  view.innerHTML = `<h1>Scan</h1><div class="box">Camera scanning comes in the next version. For now, type the number printed at the bottom of the card.</div>
+    <a class="box" href="#/search">Go to search</a>`;
+}
+
+function validBackup(d) {
+  return d && Array.isArray(d.cards) && Array.isArray(d.folders) && d.folders.length && Array.isArray(d.wishlist) && Array.isArray(d.history) && d.settings &&
+    d.cards.every(e => e && typeof e.name === 'string' && typeof e.set === 'string' && e.price && Number.isFinite(e.qty));
+}
+function settings() {
+  const s = state.settings;
+  view.innerHTML = `<h1>Settings</h1>
+    <label>Price source</label>${chips('currency', [['eur', 'Cardmarket (€)'], ['usd', 'TCGplayer ($)']], s.currency)}
+    <label for="cond">Default condition</label><select id="cond">${options(CONDITIONS, s.condition)}</select>
+    <h2>Condition percentages</h2><div class="dim">Share of the market price. These are estimates you can change.</div>
+    ${CONDITIONS.map((c, i) => `<div class="row"><label class="grow" for="p${i}">${c}</label><input style="width:90px" id="p${i}" data-c="${c}" type="number" min="0" max="300" value="${s.percent[c]}"></div>`).join('')}
+    <label></label><button id="reset">Reset percentages</button>
+    <h2>Prices</h2><button id="update">Update prices now</button>
+    <h2>Backup</h2><button id="backup">Save backup file</button>
+    <label for="file">Restore from a backup file (replaces your collection)</label><input type="file" id="file" accept=".json">`;
+  onChips('currency', v => { s.currency = v; save(); });
+  view.querySelector('#cond').onchange = ev => { s.condition = ev.target.value; save(); };
+  view.querySelectorAll('[data-c]').forEach(input => input.onchange = () => {
+    const n = Number(input.value);
+    s.percent[input.dataset.c] = input.value !== '' && n >= 0 && n <= 300 ? n : DEFAULT_PERCENT[input.dataset.c];
+    input.value = s.percent[input.dataset.c];
+    save();
+  });
+  view.querySelector('#reset').onclick = () => { s.percent = { ...DEFAULT_PERCENT }; save(); settings(); };
+  view.querySelector('#update').onclick = async () => { toast('Updating…'); const failed = await refresh(true); toast(failed ? `${failed} could not update` : 'Prices updated'); };
+  view.querySelector('#backup').onclick = () => download('cardscannerpk-backup.json', JSON.stringify(state), 'application/json');
+  view.querySelector('#file').onchange = async ev => {
+    try {
+      const data = JSON.parse(await ev.target.files[0].text());
+      if (!validBackup(data)) throw new Error();
+      if (!confirm('Replace your collection with this backup?')) return;
+      data.cards.forEach(e => { e.uid = String(e.uid); e.qty = Math.max(1, Math.floor(e.qty)); });
+      state = { ...blank(), ...data, settings: { ...blank().settings, ...data.settings, percent: { ...DEFAULT_PERCENT, ...data.settings.percent } } };
+      save(); toast('Restored'); settings();
+    } catch { toast('That is not a valid backup'); }
+  };
+}
+
+// ---------- router ----------
+const routes = { home, search, sets, set: setPage, card: cardPage, entry: entryPage, scan, collection, settings };
+const TABS = [['home', 'Home'], ['search', 'Search'], ['scan', 'Scan'], ['collection', 'Collection'], ['settings', 'Settings']];
+let visit = 0;
+async function render() {
+  const [, name = 'home', ...rest] = location.hash.split('/');
+  const mine = ++visit, alive = () => mine === visit;
+  const tab = { sets: 'search', set: 'search', card: 'search', entry: 'collection' }[name] || name;
+  document.getElementById('nav').innerHTML = TABS.map(([id, label]) => `<a href="#/${id}" class="${id === tab ? 'on' : ''}">${label}</a>`).join('');
+  window.scrollTo(0, 0);
+  try { await (routes[name] || home)(alive, decodeURIComponent(rest.join('/'))); }
+  catch { if (alive()) view.innerHTML = '<div class="box">Could not load this. Check your connection and try again.</div>'; }
+}
+
+(async () => {
+  try {
+    db = await openDb();
+    const saved = await load();
+    if (saved) state = saved;
+  } catch { toast('Storage is unavailable, changes will not be kept'); }
+  window.onhashchange = render;
+  await render();
+  if (state.cards.length) { await refresh(false); if (['', '#/home'].includes(location.hash)) home(); }
+  navigator.storage?.persist?.();
+  navigator.serviceWorker?.register('sw.js').catch(() => {});
+})();
