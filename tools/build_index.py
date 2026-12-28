@@ -1,0 +1,135 @@
+"""Describes every card picture with matcher/match.c, then measures how well matching works on distorted copies.
+Run by .github/workflows/index.yml. Writes data/cards.bin (descriptors) and data/cards.json (which card is which)."""
+import ctypes, io, json, os, random, subprocess, sys, time, urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+
+API = 'https://api.tcgdex.net/v2/en/cards'
+UA = {'User-Agent': 'CardScanPK/1.0 (personal collection app)'}
+
+subprocess.run(['gcc', '-O3', '-ffast-math', '-shared', '-fPIC', '-o', '/tmp/match.so', 'matcher/match.c', '-lm'], check=True)
+C = ctypes.CDLL('/tmp/match.so')
+F = ctypes.c_float
+C.describe.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int, F, F, F, F, ctypes.c_void_p]
+C.search.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, F, F, F, F]
+for name in ('image_buffer', 'card_buffer'):
+    getattr(C, name).restype = ctypes.c_void_p
+C.index_buffer.restype = ctypes.POINTER(ctypes.c_int)
+C.score_buffer.restype = ctypes.POINTER(F)
+DIM = C.dim()
+
+def fetch(url):
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=40) as res:
+                return res.read()
+        except Exception:
+            time.sleep(2 * (attempt + 1))
+    return None
+
+def picture(card):
+    data = fetch(card['image'] + '/low.webp')
+    try:
+        return Image.open(io.BytesIO(data)).convert('RGB') if data else None
+    except Exception:
+        return None
+
+def describe(image):
+    out = ctypes.create_string_buffer(DIM)
+    w, h = image.size
+    C.describe(image.convert('RGBA').tobytes(), w, h, 0, 0, w, h, out)
+    return out.raw
+
+def photo_of(card, rng):
+    """The card as a camera might see it: off centre, turned a little, uneven light, blur, glare."""
+    W, H = 360, 504
+    gw, gh = 300, 420
+    back = Image.new('RGB', (W, H), tuple(rng.randrange(30, 200) for _ in range(3)))
+    scale = rng.uniform(0.9, 1.08)
+    small = card.resize((int(gw * scale), int(gh * scale)), Image.BICUBIC).convert('RGBA')
+    small = small.rotate(rng.uniform(-3, 3), expand=True, resample=Image.BICUBIC)
+    back.paste(small, ((W - small.width) // 2 + rng.randrange(-16, 17), (H - small.height) // 2 + rng.randrange(-22, 23)), small)
+    back = ImageEnhance.Brightness(back).enhance(rng.uniform(0.65, 1.3))
+    back = ImageEnhance.Contrast(back).enhance(rng.uniform(0.75, 1.15))
+    r, g, b = back.split()
+    warm = rng.uniform(0.9, 1.12)
+    back = Image.merge('RGB', (r.point(lambda v: min(255, int(v * warm))), g, b.point(lambda v: int(v / warm))))
+    glare = Image.new('L', (W, H), 0)
+    x, y = rng.randrange(W), rng.randrange(H)
+    ImageDraw.Draw(glare).ellipse([x - 50, y - 70, x + 50, y + 70], fill=rng.randrange(60, 170))
+    back = Image.composite(Image.new('RGB', (W, H), 'white'), back, glare.filter(ImageFilter.GaussianBlur(30)))
+    return back.filter(ImageFilter.GaussianBlur(rng.uniform(0.3, 1.6)))
+
+def search(image, n):
+    w, h = image.size
+    data = image.convert('RGBA').tobytes()
+    ctypes.memmove(C.image_buffer(), data, len(data))
+    C.search(n, w, h, 30, 42, 300, 420)
+    return [(C.index_buffer()[i], C.score_buffer()[i]) for i in range(5)]
+
+def main():
+    listing = json.loads(fetch(API) or b'[]')
+    listing = sorted((c for c in listing if c.get('image') and '/tcgp/' not in c['image']), key=lambda c: c['id'])
+    if len(listing) < 5000:
+        sys.exit('card list looks incomplete')
+    old = {}
+    if os.path.exists('data/cards.json'):
+        meta, blob = json.load(open('data/cards.json')), open('data/cards.bin', 'rb').read()
+        if meta['dim'] == DIM:
+            old = {c[0]: blob[i * DIM:(i + 1) * DIM] for i, c in enumerate(meta['cards'])}
+    todo = [c for c in listing if c['id'] not in old]
+    print(len(listing), 'cards with pictures,', len(todo), 'new')
+    with ThreadPoolExecutor(8) as pool:
+        for card, image in zip(todo, pool.map(picture, todo)):
+            if image:
+                old[card['id']] = describe(image)
+    kept = [c for c in listing if c['id'] in old][:C.max_cards()]
+    if len(kept) < len(listing) * 0.9:
+        sys.exit(f'only {len(kept)} of {len(listing)} pictures, keeping the old index')
+    blob = b''.join(old[c['id']] for c in kept)
+    os.makedirs('data', exist_ok=True)
+    open('data/cards.bin', 'wb').write(blob)
+    with open('data/cards.json', 'w') as f:
+        json.dump({'dim': DIM, 'cards': [[c['id'], c['name'], c['localId'], c['image'].split('/en/', 1)[-1]] for c in kept]}, f, separators=(',', ':'))
+
+    # How good is it? Real card pictures, deliberately spoiled.
+    ctypes.memmove(C.card_buffer(), blob, len(blob))
+    C.prepare(len(kept))
+    rng = random.Random(1)
+    sample = rng.sample(range(len(kept)), 400)
+    with ThreadPoolExecutor(8) as pool:
+        images = list(pool.map(picture, [kept[i] for i in sample]))
+    exact = same = tried = 0
+    right, wrong, spent = [], [], 0.0
+    for i, image in zip(sample, images):
+        if not image:
+            continue
+        shot = photo_of(image, rng)
+        start = time.time()
+        found = search(shot, len(kept))
+        spent += time.time() - start
+        tried += 1
+        first, score = found[0]
+        exact += first == i
+        same += kept[first]['name'] == kept[i]['name']
+        margin = score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0)
+        (right if kept[first]['name'] == kept[i]['name'] else wrong).append((round(score, 3), round(margin, 3)))
+    print(f'TEST {tried} cards: exact {exact / tried:.1%}, right name {same / tried:.1%}, {spent / tried * 1000:.0f} ms per search')
+    for label, rows in (('right', right), ('wrong', wrong)):
+        for k, what in ((0, 'score'), (1, 'margin')):
+            values = sorted(r[k] for r in rows)
+            if values:
+                print(f'TEST {label} {what}: ' + ' '.join(f'p{p}={values[min(len(values) - 1, len(values) * p // 100)]}' for p in (1, 5, 10, 50, 90, 95, 99)))
+    # pictures that are not in the index at all must not look like a card
+    nothing = []
+    for _ in range(40):
+        noise = Image.new('RGB', (360, 504), tuple(rng.randrange(256) for _ in range(3)))
+        d = ImageDraw.Draw(noise)
+        for _ in range(30):
+            x, y = rng.randrange(360), rng.randrange(504)
+            d.rectangle([x, y, x + rng.randrange(20, 160), y + rng.randrange(20, 160)], fill=tuple(rng.randrange(256) for _ in range(3)))
+        nothing.append(search(noise.filter(ImageFilter.GaussianBlur(2)), len(kept))[0][1])
+    print('TEST not-a-card best score max', round(max(nothing), 3))
+
+if __name__ == '__main__':
+    main()
