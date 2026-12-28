@@ -1,0 +1,63 @@
+"""Collects special versions (Cosmos holo, stamped, pattern...) and their TCGplayer prices from tcgcsv.com."""
+import json, re, sys, time, urllib.request
+from datetime import datetime, timezone
+
+BASE = 'https://tcgcsv.com/tcgplayer/3'  # category 3 = English Pokemon
+OUT = 'data/variants.json'
+
+def get(url):
+    req = urllib.request.Request(url, headers={'User-Agent': 'CardScanPK/1.0 (personal collection app)'})
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=60) as res:
+                return json.load(res)['results']
+        except Exception:
+            if attempt == 2:
+                raise
+            time.sleep(5)
+
+def card_key(name, number):
+    """Same rule as cardKey() in prices.js: name + number without leading zeros."""
+    left, right = number.split('/', 1)
+    strip = lambda s: re.sub(r'^([A-Z]*)0+(?=\d)', r'\1', s.strip().upper())
+    return re.sub(r'[^a-z0-9]', '', name.lower()) + '|' + strip(left) + '/' + strip(right)
+
+def variants_of(group_name, products, prices):
+    """Returns (card key, entry) pairs for products whose title names a special version."""
+    by_id = {}
+    for p in prices:
+        if p.get('marketPrice'):
+            by_id.setdefault(p['productId'], []).append(p)
+    for product in products:
+        number = next((d['value'] for d in product.get('extendedData', []) if d['name'] == 'Number'), '')
+        tags = re.findall(r'\(([^)]*)\)', product['name'])
+        tags = [t for t in tags if not re.fullmatch(r'[#\d/ ]+', t)]
+        if '/' not in number or not tags:
+            continue
+        name = re.split(r'\s+-\s+[A-Z]*\d|\s*[\(\[]', product['name'])[0]
+        for price in by_id.get(product['productId'], []):
+            yield card_key(name, number), {'id': product['productId'], 'tag': ', '.join(tags),
+                'print': price['subTypeName'], 'set': group_name, 'usd': price['marketPrice']}
+
+def main():
+    cards, failed = {}, 0
+    groups = get(BASE + '/groups')
+    for group in groups:
+        try:
+            gid = group['groupId']
+            for key, entry in variants_of(group['name'], get(f'{BASE}/{gid}/products'), get(f'{BASE}/{gid}/prices')):
+                cards.setdefault(key, []).append(entry)
+        except Exception as error:
+            failed += 1
+            print('skipped', group.get('name'), error, file=sys.stderr)
+        time.sleep(0.15)
+    # Never replace good data with a partial download.
+    if failed > 3 or not cards:
+        sys.exit(f'{failed} sets failed, keeping the old file')
+    with open(OUT, 'w') as f:
+        json.dump({'updated': datetime.now(timezone.utc).date().isoformat(), 'cards': cards}, f, separators=(',', ':'), sort_keys=True)
+    print(len(cards), 'cards with special versions')
+    print('check:', cards.get(card_key('Ampharos', '029/086')))
+
+if __name__ == '__main__':
+    main()

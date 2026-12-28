@@ -54,8 +54,19 @@ async function api(path) {
   return data;
 }
 function prices(card, finish) {
-  return { eur: basePrice(card, finish, 'eur'), usd: basePrice(card, finish, 'usd') };
+  return { eur: basePrice(card, finish, 'eur', state.rate), usd: basePrice(card, finish, 'usd') };
 }
+// Special versions file (rebuilt daily in the repo) and today's dollar to euro rate.
+const VARIANTS_URL = 'https://raw.githubusercontent.com/TasosK23/CardScanPK/main/data/variants.json';
+let extras = null, extrasAt = 0;
+async function loadExtras() {
+  if (extras && Date.now() - extrasAt < 3600e3) return;
+  await Promise.all([
+    fetch(VARIANTS_URL, { cache: 'no-cache' }).then(r => r.ok ? r.json() : null).then(d => { if (d) { extras = d; extrasAt = Date.now(); } }).catch(() => {}),
+    fetch('https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR').then(r => r.ok ? r.json() : null).then(d => { if (d?.rates?.EUR) state.rate = d.rates.EUR; }).catch(() => {})
+  ]);
+}
+const allFinishes = card => [...finishesOf(card), ...extraFinishes(card, extras)];
 async function refresh(force) {
   const stale = state.cards.filter(e => e.finishKey !== 'other' && (force || Date.now() - e.checked > 12 * 3600e3));
   let failed = 0;
@@ -63,8 +74,10 @@ async function refresh(force) {
     try {
       memo.delete('/cards/' + id);
       const card = await api('/cards/' + encodeURIComponent(id));
+      await loadExtras();
       for (const e of state.cards.filter(x => x.id === id && x.finishKey !== 'other')) {
-        const finish = finishesOf(card).find(f => f.key === e.finishKey || f.label === e.finish);
+        const finish = allFinishes(card).find(f => f.key === e.finishKey || f.label === e.finish);
+        if (!finish && e.finishKey.startsWith('tp') && !extras) continue; // keep the last price while offline
         e.price = prices(card, finish);
         e.checked = Date.now();
       }
@@ -219,15 +232,15 @@ async function setPage(alive, id) {
 async function cardPage(alive, id) {
   view.innerHTML = 'Loading…';
   memo.delete('/cards/' + id); // always look finishes and prices up live
-  const card = await api('/cards/' + encodeURIComponent(id));
+  const [card] = await Promise.all([api('/cards/' + encodeURIComponent(id)), loadExtras()]);
   if (!alive()) return;
-  const finishes = finishesOf(card);
+  const finishes = allFinishes(card);
   const pick = { finish: finishes[0].key, condition: state.settings.condition };
   view.innerHTML = `${card.image ? `<img class="hero" draggable="false" alt="${esc(card.name)}" src="${esc(card.image)}/high.webp">` : ''}
     <h1>${esc(card.name)} ${(card.types || []).map(t => `<span class="badge" style="background:${TYPE_HUES[t] || '#d6d3d1'}">${esc(t)}</span>`).join('')}</h1><div class="dim">${esc(card.set.name)} · #${esc(card.localId)} · ${esc(card.rarity || '')}</div>
     <label>Finish</label>${chips('finish', finishes.map(f => [f.key, f.label]), pick.finish)}
     <label>Condition</label>${chips('condition', CONDITIONS.map(c => [c, c]), pick.condition)}
-    <div class="box"><div class="dim">Estimated value of one copy</div><div class="big" id="value"></div></div>
+    <div class="box"><div class="dim">Estimated value of one copy</div><div class="big" id="value"></div><div class="dim" id="source"></div></div>
     <label for="qty">Quantity</label>${stepper(1)}
     <label for="folder">Folder</label><select id="folder">${options(state.folders)}</select>
     <label></label><button class="main" id="add">Add to collection</button>
@@ -238,7 +251,10 @@ async function cardPage(alive, id) {
   const chosen = () => finishes.find(f => f.key === pick.finish);
   const show = () => {
     const value = document.getElementById('value');
-    countTo(value, estimate(basePrice(card, chosen(), cur()), pick.condition, state.settings.percent));
+    countTo(value, estimate(basePrice(card, chosen(), cur(), state.rate), pick.condition, state.settings.percent));
+    document.getElementById('source').textContent = chosen().extra
+      ? `TCGplayer US price, ${extras.updated}${cur() === 'eur' ? ', converted to euros' : ''}`
+      : cur() === 'eur' ? 'Cardmarket trend price' : 'TCGplayer market price';
     value.style.color = HUES[pick.condition];
   };
   onChips('finish', v => { pick.finish = v; show(); });

@@ -8,3 +8,5 @@ Values are estimates: market trend price × condition percentage (editable in Se
 Scan reads the printed card number on the phone (Tesseract.js, downloaded on first use).
 
 Every release: bump APP_VERSION in update.js and the number in version.json.
+
+Special versions (Cosmos holo etc.) come from tcgcsv.com (TCGplayer), rebuilt daily by .github/workflows/prices.yml.

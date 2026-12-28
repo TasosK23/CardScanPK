@@ -1,5 +1,5 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.28.1';
+const APP_VERSION = '2026.12.28.2';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {

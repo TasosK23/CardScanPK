@@ -23,14 +23,34 @@ function finishesOf(card) {
   return listed.length ? listed : [{ key: 'normal', label: 'Standard', type: 'normal', special: false }];
 }
 
+// Name + number without leading zeros; must match card_key() in tools/build_variants.py.
+function cardKey(name, number, total) {
+  const strip = s => String(s).trim().toUpperCase().replace(/^([A-Z]*)0+(?=\d)/, '$1');
+  return String(name).toLowerCase().replace(/[^a-z0-9]/g, '') + '|' + strip(number) + '/' + strip(total);
+}
+
+// Special versions that TCGdex does not list, priced from TCGplayer (US dollars).
+function extraFinishes(card, data) {
+  const total = card.set && card.set.cardCount && card.set.cardCount.official;
+  if (!data || !total) return [];
+  const known = new Set((card.variants_detailed || []).map(v => v.thirdParty && v.thirdParty.tcgplayer).filter(Boolean));
+  return (data.cards[cardKey(card.name, card.localId, total)] || []).filter(v => !known.has(v.id)).map(v => ({
+    key: 'tp' + v.id + v.print, label: `${v.tag} (${v.set}${v.print === 'Holofoil' ? '' : ', ' + v.print})`,
+    type: 'extra', extra: true, usd: v.usd }));
+}
+
 // Other finishes sold as the same Cardmarket product (its "-holo" figures are the second, foil version).
 function sharing(card, finish) {
   return finishesOf(card).filter(f => f.key !== finish.key && finish.product && f.product === finish.product);
 }
 
 // Market price of one copy, or null. A finish never borrows another finish's price.
-function basePrice(card, finish, currency) {
+function basePrice(card, finish, currency, usdToEur) {
   if (!finish) return null;
+  if (finish.extra) {
+    if (currency === 'usd') return finish.usd;
+    return usdToEur ? finish.usd * usdToEur : null;
+  }
   const own = finish.pricing;
   // Special printings (stamps, foil patterns, jumbo...) only use their own price.
   const source = own || (finish.special ? null : card.pricing);
