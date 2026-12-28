@@ -123,3 +123,64 @@ button:disabled{opacity:.45}
 .line{display:flex;gap:10px;align-items:center;text-align:left;margin-bottom:6px;padding:8px}
 .line img,.line>span:first-child{width:36px;flex:none;border-radius:4px}
 .pick{padding:4px;font-size:12px}
+
+/* final polish: softer corners, more room around text */
+:root{--card:#1b2232;--line:#2a3448;--panel:#141a28}
+body{line-height:1.5;-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent}
+main{padding-left:18px;padding-right:18px}
+h1{font-size:23px;margin:4px 2px 16px}h2{margin:26px 2px 10px}
+input,select,button{border-radius:14px;padding:12px 14px}
+.box{border-radius:18px;padding:16px;margin:10px 0}
+a.box{border-left-width:1px;box-shadow:inset 3px 0 0 var(--page)}
+.row{gap:12px}
+.banner{border-radius:22px;padding:22px}
+.grid{gap:12px 10px}.grid img,.grid .ph{border-radius:9px}
+.thumb{border-radius:6px}
+label{margin:14px 2px 6px}
+nav{border-radius:26px 26px 0 0}
+.mbox{border-radius:28px;padding:26px 24px}
+main.scanning{padding:10px 12px 0}
+.scanbar{gap:8px;margin-bottom:10px}
+.seg{border-radius:16px;padding:4px}.seg button{border-radius:12px}
+main.scanning .finder{border-radius:24px}
+.sheet{background:var(--panel);border:1px solid var(--line);border-radius:24px;padding:18px 16px 12px;gap:10px;box-shadow:0 10px 30px #0006}
+.sheet .head{gap:16px;padding:0 4px}
+.sheet .head b{font-size:17px}
+.sheet .head img{border-radius:10px;box-shadow:0 6px 16px #0007}
+.sheet .big{font-size:30px;line-height:1.25;margin-top:2px}
+.sheet .body{border-radius:14px}
+.sheet .foot{gap:10px;padding:0}
+.sheet .foot button{min-height:52px;border-radius:16px}
+.sub{margin:10px 4px 8px}.sheet>.sub{margin-bottom:0}
+.choices{gap:8px}.choices button{border-radius:14px;padding:8px 12px}
+.conditions button{padding:8px 4px}
+.line{gap:14px;padding:14px;border-radius:18px;margin-bottom:10px}
+.line img,.line>span:first-child{width:56px;border-radius:6px}
+.line .grow{min-width:0;line-height:1.45}
+.line .what{display:block;margin-top:2px}
+.line .grow>.dim:last-child{display:block}
+.line .price{white-space:nowrap;font-size:16px}
+.strip{left:14px;right:14px;bottom:14px}.strip img,.strip span{border-radius:6px}
+main.scanning .status{top:14px;left:14px;right:14px;padding:8px 14px}
+
+/* one look for every screen */
+.pills button{flex:0 0 auto}
+.chips button.on{background:var(--hue,var(--accent));border-color:var(--hue,var(--accent));color:#10141c}
+.chips button{border-color:var(--hue,var(--line))}
+input,select{background:var(--card);min-height:48px}
+input:focus{outline:2px solid var(--accent);outline-offset:-1px}
+.box,.stepper input,#point{border-color:var(--line)}
+.filebtn{border-radius:14px}
+.stepper button{border-radius:14px}
+#dbnotice,.update-bar{border-radius:22px}
+#toast{border-radius:16px;padding:10px 18px}
+h2{font-size:12px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+label{text-transform:uppercase;letter-spacing:.06em;font-size:12px}
+label.grow,label.filebtn{text-transform:none;letter-spacing:0;font-size:14px}
+.sheet .head img{height:min(16vh,128px)}
+.sub{margin-top:8px}
+a.box{box-shadow:none}
+a.box.row{margin:10px 0}
+.row:has(>label.grow){margin-bottom:10px}
+#list>.dim,.box+.dim{margin:8px 2px}
+.scanbar label{text-transform:none;letter-spacing:0;font-size:14px}

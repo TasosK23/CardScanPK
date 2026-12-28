@@ -138,7 +138,7 @@ const entryRow = e => `<a class="box row" href="#/entry/${esc(e.uid)}">${thumb(e
   <b>${money(unit(e) == null ? null : unit(e) * e.qty)}</b></a>`;
 const gridCard = (c, missing) => `<a href="#/card/${esc(c.id)}" class="${missing ? 'missing' : ''}">
   ${c.image ? `<img loading="lazy" alt="" src="${esc(c.image)}/low.webp">` : '<div class="ph"></div>'}${esc(c.name)} #${esc(c.localId)}</a>`;
-const chips = (name, items, chosen) => `<div class="chips" data-group="${name}">${items.map(([v, label]) =>
+const chips = (name, items, chosen) => `<div class="chips choices pills" data-group="${name}">${items.map(([v, label]) =>
   `<button type="button" data-v="${esc(v)}" class="${v === chosen ? 'on' : ''}" style="${HUES[v] ? '--hue:' + HUES[v] : ''}">${esc(label)}</button>`).join('')}</div>`;
 function onChips(name, fn) {
   const group = view.querySelector(`[data-group="${name}"]`);
@@ -327,7 +327,7 @@ function collection() {
   view.innerHTML = `<h1>Collection</h1>
     ${chips('folder', [['All', 'All'], ['', 'No folder'], ...state.folders.map(f => [f, f])], filters.folder)}
     <label for="text">Filter</label><input id="text" value="${esc(filters.text)}" placeholder="Name or set">
-    <label for="sort">Sort by</label><select id="sort">${options(Object.keys(SORTS), filters.sort)}</select>
+    <label>Sort by</label>${chips('sort', Object.keys(SORTS).map(k => [k, k]), filters.sort)}
     <div id="list"></div>
     <h2>Folders</h2><div class="row"><input id="newFolder" placeholder="New folder name"><button id="addFolder">Add folder</button></div>
     <label></label><button id="delFolder">Delete selected folder</button>
@@ -341,7 +341,7 @@ function collection() {
   draw();
   onChips('folder', v => { filters.folder = v; draw(); });
   view.querySelector('#text').oninput = ev => { filters.text = ev.target.value; draw(); };
-  view.querySelector('#sort').onchange = ev => { filters.sort = ev.target.value; draw(); };
+  onChips('sort', v => { filters.sort = v; draw(); });
   view.querySelector('#addFolder').onclick = () => {
     const name = document.getElementById('newFolder').value.trim();
     if (!name || name === 'All' || state.folders.includes(name)) return toast('Choose a new name');
@@ -447,14 +447,20 @@ function folderPicker(box, chosen, onPick) {
 }
 const startFolder = () => state.folders.includes(state.settings.folder) ? state.settings.folder : '';
 
+// "Cosmos Holo (Blister Exclusives, Holofoil)" -> name "Cosmos Holo", source "Blister Exclusives".
+function finishParts(label) {
+  const m = label.match(/^(.*?) \((.*)\)(.*)$/);
+  return m ? [m[1], m[2].replace(/(^|, )Holofoil$/, '') + m[3]] : [label, ''];
+}
+
 // Every finish visible at once. The card's own set first, other releases clearly apart.
 function finishPicker(finishes, chosen) {
   const button = f => {
-    const m = f.extra && f.label.match(/^(.*?) \((.*)\)(.*)$/);
-    return `<button type="button" data-finish="${esc(f.key)}" class="${f === chosen ? 'on' : ''}">${esc(m ? m[1] : f.label)}${m ? `<small>${esc(m[2] + m[3])}</small>` : ''}</button>`;
+    const [name, source] = finishParts(f.label);
+    return `<button type="button" data-finish="${esc(f.key)}" class="${f === chosen ? 'on' : ''}">${esc(name)}${source ? `<small>${esc(source)}</small>` : ''}</button>`;
   };
   const own = finishes.filter(f => !f.extra || !/\(/.test(f.label)), other = finishes.filter(f => !own.includes(f));
-  return `<div class="choices">${own.map(button).join('')}</div>${other.length ? `<div class="sub">Sold separately (stamped, blister or deck copies)</div><div class="choices">${other.map(button).join('')}</div>` : ''}`;
+  return `<div class="choices">${own.map(button).join('')}</div>${other.length ? `<div class="sub">Other releases</div><div class="choices">${other.map(button).join('')}</div>` : ''}`;
 }
 const conditionPicker = chosen => `<div class="choices conditions">${CONDITIONS.map(c =>
   `<button type="button" data-cond="${esc(c)}" class="${c === chosen ? 'on' : ''}" style="--hue:${HUES[c]}">${esc(c)}</button>`).join('')}</div>`;
@@ -583,8 +589,10 @@ async function scan(alive) {
     open(`<div class="head"><div class="grow"><b>${scanned.length} card${scanned.length === 1 ? '' : 's'} scanned</b><div class="big">${money(sum)}</div></div></div>
       <div class="body scroll">${scanned.map((x, i) => `<button type="button" class="line" data-row="${i}">
         ${x.image ? `<img alt="" src="${esc(picture(x.image))}/low.webp">` : '<span></span>'}
-        <span class="grow"><b>${esc(x.name)}</b> <span class="dim">#${esc(x.number)}</span><br><span class="dim">${x.finish ? esc(x.finish.label) + ' · ' + esc(x.condition) : x.failed ? 'Not loaded, tap to retry' : 'Loading…'}</span></span>
-        <b>${x.card ? money(worth(x)) : ''}</b></button>`).join('')}</div>
+        <span class="grow"><b>${esc(x.name)}</b> <span class="dim">#${esc(x.number)}</span>
+          ${x.finish ? `<span class="what">${esc(finishParts(x.finish.label)[0])}</span><span class="dim">${esc([x.condition, finishParts(x.finish.label)[1]].filter(Boolean).join(' · '))}</span>`
+            : `<span class="dim what">${x.failed ? 'Not loaded, tap to retry' : 'Loading…'}</span>`}</span>
+        <b class="price">${x.card ? money(worth(x)) : ''}</b></button>`).join('')}</div>
       <div class="sub">Store in</div><div id="where"></div>
       <div class="foot"><button type="button" data-act="more">Scan more</button><button type="button" class="main" data-act="store" ${loading.length ? 'disabled' : ''}>Store ${scanned.length}</button></div>`);
     folderPicker(sheet.querySelector('#where'), folder, v => { folder = v; });
@@ -734,7 +742,7 @@ function settings() {
   view.innerHTML = `<h1>Settings</h1>
     <label>Price source</label>${chips('currency', [['eur', 'Cardmarket (€)'], ['usd', 'TCGplayer ($)']], s.currency)}
     <label>Default condition</label><div id="cond"></div>
-    <label for="cam">Scanner camera</label><select id="cam"><option value="">Automatic (main back camera)</option></select>
+    <label>Scanner camera</label><div id="cam" class="choices"></div>
     <div class="dim">If scanning looks blurry, try another camera here.</div>
     <h2>Condition percentages</h2><div class="dim">Share of the market price. These are estimates you can change.</div>
     ${CONDITIONS.map((c, i) => `<div class="row"><label class="grow" for="p${i}">${c}</label><input style="width:90px" id="p${i}" data-c="${c}" type="number" min="0" max="300" value="${s.percent[c]}"></div>`).join('')}
@@ -748,10 +756,12 @@ function settings() {
   cond.innerHTML = conditionPicker(s.condition);
   cond.onclick = ev => { const b = ev.target.closest('button'); if (b) { s.condition = b.dataset.cond; save(); cond.innerHTML = conditionPicker(s.condition); } };
   const cam = view.querySelector('#cam');
-  navigator.mediaDevices?.enumerateDevices().then(list => {
-    list.filter(d => d.kind === 'videoinput' && d.label).forEach(d => cam.add(new Option(d.label, d.deviceId, false, d.deviceId === s.camera)));
-  });
-  cam.onchange = () => { s.camera = cam.value; save(); };
+  let cameras = [];
+  const drawCameras = () => cam.innerHTML = [['', 'Automatic'], ...cameras.map(d => [d.deviceId, d.label])].map(([id, label]) =>
+    `<button type="button" data-cam="${esc(id)}" class="${(s.camera || '') === id ? 'on' : ''}">${esc(label)}</button>`).join('');
+  drawCameras();
+  navigator.mediaDevices?.enumerateDevices().then(list => { cameras = list.filter(d => d.kind === 'videoinput' && d.label); drawCameras(); });
+  cam.onclick = ev => { const b = ev.target.closest('button'); if (b) { s.camera = b.dataset.cam; save(); drawCameras(); } };
   view.querySelectorAll('[data-c]').forEach(input => input.onchange = () => {
     const n = Number(input.value);
     s.percent[input.dataset.c] = input.value !== '' && n >= 0 && n <= 300 ? n : DEFAULT_PERCENT[input.dataset.c];

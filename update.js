@@ -1,6 +1,6 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.29.9';
-const WHATS_NEW = 'You now get this message every time the app has updated.';
+const APP_VERSION = '2026.12.29.11';
+const WHATS_NEW = 'Matching style on every screen, softer corners and more room for text.';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {
