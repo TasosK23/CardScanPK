@@ -4,3 +4,5 @@ Pokémon card collection app (installable web app). Card data and prices: TCGdex
 Publish: repo Settings → Pages → Deploy from a branch → main, root. Open the page on your phone and choose "Add to Home screen".
 
 Values are estimates: market trend price × condition percentage (editable in Settings).
+
+Scan reads the printed card number on the phone (Tesseract.js, downloaded on first use).

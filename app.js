@@ -75,6 +75,42 @@ async function refresh(force) {
 }
 
 // ---------- shared pieces ----------
+const buzz = ms => navigator.vibrate?.(ms);
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const HUES = { Mint: '#38d9c5', 'Near Mint': '#4ade80', Excellent: '#a3e635', Good: '#facc15', 'Light Played': '#fb923c', Played: '#f87171', Poor: '#c084fc' };
+const TYPE_HUES = { Grass: '#4ade80', Fire: '#fb7a3c', Water: '#38bdf8', Lightning: '#facc15', Psychic: '#c084fc', Fighting: '#d97757',
+  Darkness: '#64748b', Metal: '#a8b5c8', Fairy: '#f472b6', Dragon: '#d4a72c', Colorless: '#d6d3d1' };
+function countTo(el, target) {
+  if (target == null || calm()) return el.textContent = money(target);
+  const from = +el.dataset.value || 0, start = performance.now();
+  el.dataset.value = target;
+  const step = now => {
+    if (el.dataset.value != target) return;
+    const t = Math.min(1, (now - start) / 350);
+    el.textContent = money(from + (target - from) * t);
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+// The card picture follows your finger.
+function tilt(el) {
+  if (!el || calm()) return;
+  el.onpointermove = ev => {
+    const r = el.getBoundingClientRect(), x = (ev.clientX - r.left) / r.width - 0.5, y = (ev.clientY - r.top) / r.height - 0.5;
+    el.style.transform = `perspective(700px) rotateY(${x * 22}deg) rotateX(${-y * 22}deg) scale(1.03)`;
+  };
+  el.onpointerleave = el.onpointerup = el.onpointercancel = () => el.style.transform = '';
+}
+const stepper = value => `<div class="stepper"><button type="button" data-step="-1" aria-label="One less">−</button>
+  <input id="qty" type="number" min="1" max="999" value="${value}"><button type="button" data-step="1" aria-label="One more">+</button></div>`;
+function onStepper() {
+  const input = view.querySelector('#qty');
+  view.querySelectorAll('[data-step]').forEach(b => b.onclick = () => {
+    input.value = Math.min(999, Math.max(1, (+input.value || 1) + +b.dataset.step));
+    input.dispatchEvent(new Event('change'));
+    buzz(15);
+  });
+}
 let toastTimer;
 function toast(text) {
   const el = document.getElementById('toast');
@@ -90,7 +126,7 @@ const entryRow = e => `<a class="box row" href="#/entry/${esc(e.uid)}">${thumb(e
 const gridCard = (c, missing) => `<a href="#/card/${esc(c.id)}" class="${missing ? 'missing' : ''}">
   ${c.image ? `<img loading="lazy" alt="" src="${esc(c.image)}/low.webp">` : '<div class="ph"></div>'}${esc(c.name)} #${esc(c.localId)}</a>`;
 const chips = (name, items, chosen) => `<div class="chips" data-group="${name}">${items.map(([v, label]) =>
-  `<button type="button" data-v="${esc(v)}" class="${v === chosen ? 'on' : ''}">${esc(label)}</button>`).join('')}</div>`;
+  `<button type="button" data-v="${esc(v)}" class="${v === chosen ? 'on' : ''}" style="${HUES[v] ? '--hue:' + HUES[v] : ''}">${esc(label)}</button>`).join('')}</div>`;
 function onChips(name, fn) {
   const group = view.querySelector(`[data-group="${name}"]`);
   group.onclick = ev => {
@@ -112,11 +148,18 @@ function home() {
   const count = state.cards.reduce((n, e) => n + e.qty, 0);
   const unpriced = state.cards.filter(e => e.price[cur()] == null).length;
   view.innerHTML = `<h1>My collection</h1>
-    <div class="big">${money(total(state.cards))}</div>
-    <div class="dim">Estimated value of ${count} card${count === 1 ? '' : 's'}${unpriced ? ` (${unpriced} without a price)` : ''}</div>
-    ${points.length > 1 ? `<div class="box"><div class="dim">Value over time</div><svg viewBox="0 0 300 90" preserveAspectRatio="none"><polyline fill="none" stroke="#ffcb3d" stroke-width="2" points="${line}"/></svg></div>` : ''}
+    <div class="banner"><div>Estimated value</div><div class="big" id="total"></div>
+    <div>${count} card${count === 1 ? '' : 's'}${unpriced ? ` (${unpriced} without a price)` : ''}</div></div>
+    ${points.length > 1 ? `<div class="box"><div class="dim" id="point">Value over time. Touch the chart.</div><svg id="chart" viewBox="0 0 300 90" preserveAspectRatio="none"><polyline fill="none" stroke="#38d9c5" stroke-width="3" points="${line}"/></svg></div>` : ''}
     ${state.cards.length ? `<h2>Most valuable</h2>${best.map(entryRow).join('')}<h2>Recently added</h2>${recent.map(entryRow).join('')}`
-      : '<a class="box" href="#/search">No cards yet. Tap here to search and add your first one.</a>'}`;
+      : '<a class="box" href="#/scan">No cards yet. Tap here to scan your first one.</a>'}`;
+  countTo(document.getElementById('total'), total(state.cards));
+  const chart = document.getElementById('chart');
+  if (chart) chart.onpointerdown = chart.onpointermove = ev => {
+    const r = chart.getBoundingClientRect();
+    const i = Math.round(Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) * (points.length - 1));
+    document.getElementById('point').textContent = `${state.history[i].date}: ${money(points[i])}`;
+  };
 }
 
 let lastQuery = '';
@@ -180,20 +223,25 @@ async function cardPage(alive, id) {
   if (!alive()) return;
   const finishes = finishesOf(card);
   const pick = { finish: finishes[0] ? finishes[0].key : 'other', condition: state.settings.condition };
-  view.innerHTML = `${card.image ? `<img class="hero" alt="" src="${esc(card.image)}/high.webp">` : ''}
-    <h1>${esc(card.name)}</h1><div class="dim">${esc(card.set.name)} · #${esc(card.localId)} · ${esc(card.rarity || '')}</div>
+  view.innerHTML = `${card.image ? `<img class="hero" draggable="false" alt="${esc(card.name)}" src="${esc(card.image)}/high.webp">` : ''}
+    <h1>${esc(card.name)} ${(card.types || []).map(t => `<span class="badge" style="background:${TYPE_HUES[t] || '#d6d3d1'}">${esc(t)}</span>`).join('')}</h1><div class="dim">${esc(card.set.name)} · #${esc(card.localId)} · ${esc(card.rarity || '')}</div>
     <label>Finish</label>${chips('finish', [...finishes.map(f => [f.key, f.label]), ['other', 'Other']], pick.finish)}
     <input id="other" placeholder="Type the finish" hidden>
     <label>Condition</label>${chips('condition', CONDITIONS.map(c => [c, c]), pick.condition)}
     <div class="box"><div class="dim">Estimated value of one copy</div><div class="big" id="value"></div></div>
-    <label for="qty">Quantity</label><input id="qty" type="number" min="1" max="999" value="1">
+    <label for="qty">Quantity</label>${stepper(1)}
     <label for="folder">Folder</label><select id="folder">${options(state.folders)}</select>
     <label></label><button class="main" id="add">Add to collection</button>
-    <label></label><button id="wish">${state.wishlist.some(w => w.id === id) ? 'Remove from wishlist' : 'Add to wishlist'}</button>`;
+    <label></label><button id="wish">${state.wishlist.some(w => w.id === id) ? 'Remove from wishlist' : 'Add to wishlist'}</button>
+    <p><a class="box center" href="#/scan">Scan another card</a></p>`;
+  onStepper();
+  tilt(view.querySelector('.hero'));
   const chosen = () => finishes.find(f => f.key === pick.finish);
   const show = () => {
     document.getElementById('other').hidden = pick.finish !== 'other';
-    document.getElementById('value').textContent = money(estimate(basePrice(card, chosen(), cur()), pick.condition, state.settings.percent));
+    const value = document.getElementById('value');
+    countTo(value, estimate(basePrice(card, chosen(), cur()), pick.condition, state.settings.percent));
+    value.style.color = HUES[pick.condition];
   };
   onChips('finish', v => { pick.finish = v; show(); });
   onChips('condition', v => { pick.condition = v; show(); });
@@ -211,6 +259,7 @@ async function cardPage(alive, id) {
       finishKey: finish ? finish.key : 'other', finish: label, condition: pick.condition, language: 'English',
       qty, folder, added: Date.now(), checked: Date.now(), price: prices(card, finish) });
     save();
+    buzz(40);
     toast('Added');
   };
   document.getElementById('wish').onclick = ev => {
@@ -228,13 +277,14 @@ function entryPage(alive, uid) {
   view.innerHTML = `<h1>${esc(e.name)}</h1><div class="dim">${esc(e.set)} · #${esc(e.number)} · ${esc(e.finish)} · ${esc(e.rarity)}</div>
     <div class="box"><div class="dim">Estimated value of one copy</div><div class="big" id="value">${money(unit(e))}</div></div>
     <label for="cond">Condition</label><select id="cond">${options(CONDITIONS, e.condition)}</select>
-    <label for="qty">Quantity</label><input id="qty" type="number" min="1" max="999" value="${e.qty}">
+    <label for="qty">Quantity</label>${stepper(e.qty)}
     <label for="folder">Folder</label><select id="folder">${options(state.folders, e.folder)}</select>
     <p><a class="box" href="#/card/${esc(e.id)}">View card, or add another finish</a></p>
     <button id="remove">Remove from collection</button>`;
   view.querySelector('#cond').onchange = ev => { e.condition = ev.target.value; save(); document.getElementById('value').textContent = money(unit(e)); };
   view.querySelector('#qty').onchange = ev => { e.qty = Math.min(999, Math.max(1, Math.floor(+ev.target.value) || 1)); ev.target.value = e.qty; save(); };
   view.querySelector('#folder').onchange = ev => { e.folder = ev.target.value; save(); };
+  onStepper();
   view.querySelector('#remove').onclick = () => {
     if (!confirm('Remove this card?')) return;
     state.cards = state.cards.filter(x => x !== e);
@@ -294,9 +344,89 @@ function download(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-function scan() {
-  view.innerHTML = `<h1>Scan</h1><div class="box">Camera scanning comes in the next version. For now, type the number printed at the bottom of the card.</div>
-    <a class="box" href="#/search">Go to search</a>`;
+async function scan(alive) {
+  view.innerHTML = `<h1>Scan</h1>
+    <div class="finder"><video id="video" playsinline muted></video><div class="laser"></div><div class="mark">card number goes here</div></div>
+    <div class="status" id="status" aria-live="polite">Starting camera…</div>
+    <div class="row"><button class="main" id="again" hidden>Scan next</button><button id="torch" hidden>Light</button></div>
+    <label class="filebtn">Read from a photo instead<input type="file" id="photo" accept="image/*"></label>
+    <div id="results"></div>`;
+  const $ = id => view.querySelector('#' + id);
+  const video = $('video'), status = text => { if (alive()) $('status').textContent = text; };
+
+  async function lookUp(hit) {
+    status(`Read ${hit.number}/${hit.total}, searching…`);
+    let found = await findCards(`${hit.number}/${hit.total}`);
+    if (!found.length && /^[A-Z]/.test(hit.number)) found = await findCards(hit.number);
+    if (!alive() || !found.length) return false;
+    buzz(60);
+    status(`Read ${hit.number}/${hit.total}. Tap your card.`);
+    $('results').innerHTML = `<div class="grid">${found.slice(0, 30).map(c => gridCard(c)).join('')}</div>`;
+    $('again').hidden = false;
+    return true;
+  }
+  async function loop() {
+    const mine = ++scanRun;
+    $('again').hidden = true;
+    $('results').innerHTML = '';
+    view.querySelector('.finder').classList.add('live');
+    for (let attempt = 0; alive() && mine === scanRun; attempt++) {
+      try {
+        if (video.videoWidth) {
+          const hit = await readNumber(video, video.videoWidth, video.videoHeight, attempt);
+          if (mine !== scanRun || !alive()) return;
+          if (hit && await lookUp(hit)) break;
+          status(attempt > 14 ? 'Still looking. Try more light, hold steady, or use Search.' : 'Looking for the number…');
+        }
+      } catch {
+        status('The reader or card database could not be reached. Check your connection.');
+        $('again').hidden = false;
+        break;
+      }
+      await new Promise(ok => setTimeout(ok, 350));
+    }
+    if (alive()) view.querySelector('.finder').classList.remove('live');
+  }
+
+  $('again').onclick = () => camera ? loop() : render();
+  $('photo').onchange = async ev => {
+    const file = ev.target.files[0];
+    ev.target.value = '';
+    if (!file) return;
+    scanRun++; // pause live reading
+    view.querySelector('.finder').classList.remove('live');
+    $('results').innerHTML = '';
+    status('Reading the photo…');
+    try {
+      const image = await createImageBitmap(file);
+      let done = false;
+      for (let attempt = 0; attempt < 6 && !done && alive(); attempt++) {
+        const hit = await readNumber(image, image.width, image.height, attempt);
+        if (hit) done = await lookUp(hit);
+      }
+      if (!done) status('No number found. Crop the photo to the card edges, or use Search.');
+    } catch { status('Could not read that photo.'); }
+    if (alive() && camera) $('again').hidden = false;
+  };
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    if (!alive()) return stream.getTracks().forEach(t => t.stop());
+    camera = stream;
+    video.srcObject = stream;
+    await video.play();
+  } catch {
+    status('No camera access. Allow the camera for this page, or read from a photo.');
+    return;
+  }
+  const track = camera.getVideoTracks()[0];
+  if (track.getCapabilities?.().torch) {
+    let on = false;
+    $('torch').hidden = false;
+    $('torch').onclick = () => { on = !on; track.applyConstraints({ advanced: [{ torch: on }] }).catch(() => {}); };
+  }
+  status('Fill the frame with the card');
+  loop();
 }
 
 function validBackup(d) {
@@ -339,13 +469,21 @@ function settings() {
 
 // ---------- router ----------
 const routes = { home, search, sets, set: setPage, card: cardPage, entry: entryPage, scan, collection, settings };
-const TABS = [['home', 'Home'], ['search', 'Search'], ['scan', 'Scan'], ['collection', 'Collection'], ['settings', 'Settings']];
+const icon = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+const TABS = [['home', 'Home', '#38bdf8', 'M3 11l9-8 9 8M5 9.5V21h5v-6h4v6h5V9.5'],
+  ['search', 'Search', '#c084fc', 'M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5'],
+  ['scan', 'Scan', '#ffcb3d', 'M4 8V5h4M16 5h4v3M20 16v3h-4M8 19H4v-3M7 12h10'],
+  ['collection', 'Collection', '#4ade80', 'M3 6h7l2 2h9v11H3z'],
+  ['settings', 'Settings', '#fb7185', 'M4 7h10M18 7h2M4 17h2M10 17h10M16 4v6M8 14v6']];
 let visit = 0;
 async function render() {
   const [, name = 'home', ...rest] = location.hash.split('/');
+  stopCamera();
   const mine = ++visit, alive = () => mine === visit;
   const tab = { sets: 'search', set: 'search', card: 'search', entry: 'collection' }[name] || name;
-  document.getElementById('nav').innerHTML = TABS.map(([id, label]) => `<a href="#/${id}" class="${id === tab ? 'on' : ''}">${label}</a>`).join('');
+  document.getElementById('nav').innerHTML = TABS.map(([id, label, hue, path]) => `<a href="#/${id}" class="${id === tab ? 'on' : ''} t-${id}" style="--hue:${hue}"><span>${icon(path)}</span>${label}</a>`).join('');
+  document.body.style.setProperty('--page', (TABS.find(t => t[0] === tab) || TABS[0])[2]);
+  view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter');
   window.scrollTo(0, 0);
   try { await (routes[name] || home)(alive, decodeURIComponent(rest.join('/'))); }
   catch { if (alive()) view.innerHTML = '<div class="box">Could not load this. Check your connection and try again.</div>'; }
@@ -358,6 +496,10 @@ async function render() {
     if (saved) state = saved;
   } catch { toast('Storage is unavailable, changes will not be kept'); }
   window.onhashchange = render;
+  document.addEventListener('visibilitychange', () => {
+    if (location.hash !== '#/scan') return;
+    if (document.hidden) stopCamera(); else render();
+  });
   await render();
   if (state.cards.length) { await refresh(false); if (['', '#/home'].includes(location.hash)) home(); }
   navigator.storage?.persist?.();
