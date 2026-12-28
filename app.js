@@ -438,6 +438,7 @@ function settings() {
     <h2>Condition percentages</h2><div class="dim">Share of the market price. These are estimates you can change.</div>
     ${CONDITIONS.map((c, i) => `<div class="row"><label class="grow" for="p${i}">${c}</label><input style="width:90px" id="p${i}" data-c="${c}" type="number" min="0" max="300" value="${s.percent[c]}"></div>`).join('')}
     <label></label><button id="reset">Reset percentages</button>
+    <h2>App</h2><div class="dim">Version ${APP_VERSION}</div><button id="check">Check for updates</button>
     <h2>Prices</h2><button id="update">Update prices now</button>
     <h2>Backup</h2><button id="backup">Save backup file</button>
     <label for="file">Restore from a backup file (replaces your collection)</label><input type="file" id="file" accept=".json">`;
@@ -450,6 +451,7 @@ function settings() {
     save();
   });
   view.querySelector('#reset').onclick = () => { s.percent = { ...DEFAULT_PERCENT }; save(); settings(); };
+  view.querySelector('#check').onclick = () => checkUpdate(true);
   view.querySelector('#update').onclick = async () => { toast('Updating…'); const failed = await refresh(true); toast(failed ? `${failed} could not update` : 'Prices updated'); };
   view.querySelector('#backup').onclick = () => download('cardscannerpk-backup.json', JSON.stringify(state), 'application/json');
   view.querySelector('#file').onchange = async ev => {

@@ -6,3 +6,5 @@ Publish: repo Settings → Pages → Deploy from a branch → main, root. Open t
 Values are estimates: market trend price × condition percentage (editable in Settings).
 
 Scan reads the printed card number on the phone (Tesseract.js, downloaded on first use).
+
+Every release: bump APP_VERSION in update.js and the number in version.json.
