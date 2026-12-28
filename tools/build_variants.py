@@ -21,9 +21,15 @@ def plain(text):
     text = unicodedata.normalize('NFD', re.sub(r'\([^)]*\)', '', text))
     return re.sub(r'[^a-z0-9]', '', text.lower())
 
+# TCGplayer set name -> card database set name, where they differ.
+SET_ALIASES = {'smbaseset': 'sunmoon', 'xybaseset': 'xy', 'swordshieldbaseset': 'swordshield',
+    'scarletvioletbaseset': 'scarletviolet', 'blackandwhite': 'blackwhite', 'xypromos': 'xyblackstarpromos',
+    'blackandwhitepromos': 'bwblackstarpromos', 'smpromos': 'smblackstarpromos'}
+
 def set_key(group_name):
     """"SWSH02: Rebel Clash" -> "rebelclash", to compare with the card database's set name."""
-    return plain(group_name.split(': ', 1)[-1])
+    key = plain(re.sub(r'^(SM|XY|SWSH\d*|SV\d*|ME\d*)\s*(:| -)\s+', '', group_name))
+    return SET_ALIASES.get(key, key)
 
 def card_key(name, number):
     """Same rule as cardKey() in prices.js: name + number without leading zeros."""
@@ -57,7 +63,8 @@ def variants_of(group_name, products, prices):
 
 def printings_of(group_name, products, prices):
     """Ordinary printings of main-set cards, for cards whose finishes the card database does not know."""
-    if SPECIAL_GROUPS.search(group_name):
+    promos = set_key(group_name).endswith('blackstarpromos')
+    if SPECIAL_GROUPS.search(group_name) and not promos:
         return
     by_id = {}
     for p in prices:
@@ -65,7 +72,7 @@ def printings_of(group_name, products, prices):
             by_id.setdefault(p['productId'], []).append(p)
     for product in products:
         number = next((d['value'] for d in product.get('extendedData', []) if d['name'] == 'Number'), '')
-        if '/' not in number or re.search(r'\((?![#\d/ ]+\))', product['name']):
+        if not ('/' in number or (promos and re.match(r'[A-Za-z]+\d', number))) or re.search(r'\((?![#\d/ ]+\))', product['name']):
             continue
         name = re.split(r'\s+-\s+[A-Z]*\d|\s*[\(\[]', product['name'])[0]
         for price in by_id.get(product['productId'], []):
