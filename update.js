@@ -1,5 +1,5 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.29.12';
+const APP_VERSION = '2026.12.29.13';
 const WHATS_NEW = 'The scanner is stricter, so it should no longer find cards that are not there.';
 let newVersion = null, postponed = false;
 

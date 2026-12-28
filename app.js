@@ -383,8 +383,10 @@ function databaseNotice(added) {
 // Picture matching runs in a worker; scanned cards wait here until you add them.
 // A card counts when its outline is seen and it matches the same picture FRAMES times in a row without
 // jumping around. Without an outline the match has to be far stronger (`blind`).
-const SURE = { score: 0.68, blind: 0.8, margin: 0.05, empty: 0.5, frames: 3 };
-const fits = ({ found, outline }) => !!found[0] && found[0].score >= (outline ? SURE.score : SURE.blind) && margin(found) >= SURE.margin;
+// A weaker match must also be clearly ahead of the next card (`clear`); a `strong` one needs less of a lead.
+const SURE = { score: 0.68, blind: 0.8, strong: 0.82, margin: 0.05, clear: 0.08, empty: 0.5, frames: 3 };
+const fits = ({ found, outline }) => !!found[0] && found[0].score >= (outline ? SURE.score : SURE.blind) 
+  && margin(found) >= (found[0].score >= SURE.strong ? SURE.margin : SURE.clear);
 const near = (a, b) => !!a && !!b && [0, 1, 2, 3].every(i => Math.abs(a[i] - b[i]) < a[2] * 0.15);
 let matcher = null, waiting = null, jobs = 0, scanned = [];
 

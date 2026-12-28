@@ -118,6 +118,10 @@ def table(rng):
         d.rectangle(box, fill=fill) if rng.random() < 0.6 else d.ellipse(box, fill=fill)
     return frame.filter(ImageFilter.GaussianBlur(rng.uniform(0.3, 3)))
 
+def accepts(score, margin, outline):
+    """The same rule as fits() in app.js."""
+    return score >= (0.68 if outline else 0.8) and margin >= (0.05 if score >= 0.82 else 0.08)
+
 def main():
     listing = json.loads(fetch(API) or b'[]')
     listing = sorted((c for c in listing if c.get('image') and '/tcgp/' not in c['image']), key=lambda c: c['id'])
@@ -185,7 +189,7 @@ def main():
         spent += time.time() - start
         first, score = found[0]
         margin = score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0)
-        accepted = score >= (0.68 if outline else 0.8) and margin >= 0.05
+        accepted = accepts(score, margin, outline)
         count += 1
         hit += kept[first]['name'] == kept[i]['name']
         sure += accepted and kept[first]['name'] == kept[i]['name']
@@ -208,7 +212,7 @@ def main():
         first, score = found[0]
         margin = score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0)
         old_rule += score >= 0.68 and margin >= 0.05
-        new_rule += score >= (0.68 if outline else 0.8) and margin >= 0.05
+        new_rule += accepts(score, margin, outline)
     print(f'TEST no card 400 frames: accepted before {old_rule}, after {new_rule}')
 
 if __name__ == '__main__':
