@@ -1,6 +1,6 @@
 """Describes every card picture with matcher/match.c, then measures how well matching works on distorted copies.
 Run by .github/workflows/index.yml. Writes data/cards.bin (descriptors) and data/cards.json (which card is which)."""
-import ctypes, io, json, os, random, subprocess, sys, time, urllib.request
+import ctypes, hashlib, io, json, os, random, subprocess, sys, time, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
 
@@ -89,8 +89,10 @@ def main():
     blob = b''.join(old[c['id']] for c in kept)
     os.makedirs('data', exist_ok=True)
     open('data/cards.bin', 'wb').write(blob)
-    with open('data/cards.json', 'w') as f:
-        json.dump({'dim': DIM, 'cards': [[c['id'], c['name'], c['localId'], c['image'].split('/en/', 1)[-1]] for c in kept]}, f, separators=(',', ':'))
+    meta = json.dumps({'dim': DIM, 'cards': [[c['id'], c['name'], c['localId'], c['image'].split('/en/', 1)[-1]] for c in kept]}, separators=(',', ':'))
+    open('data/cards.json', 'w').write(meta)
+    # The app reads this tiny file every time it opens, to know whether anything changed.
+    open('data/cards.ver', 'w').write(hashlib.sha256(blob + meta.encode()).hexdigest()[:16])
 
     # How good is it? Real card pictures, deliberately spoiled.
     ctypes.memmove(C.card_buffer(), blob, len(blob))
