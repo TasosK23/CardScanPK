@@ -381,7 +381,11 @@ function databaseNotice(added) {
 }
 
 // Picture matching runs in a worker; scanned cards wait here until you add them.
-const SURE = { score: 0.68, margin: 0.05, empty: 0.5 };
+// A card counts when its outline is seen and it matches the same picture FRAMES times in a row without
+// jumping around. Without an outline the match has to be far stronger (`blind`).
+const SURE = { score: 0.68, blind: 0.8, margin: 0.05, empty: 0.5, frames: 3 };
+const fits = ({ found, outline }) => !!found[0] && found[0].score >= (outline ? SURE.score : SURE.blind) && margin(found) >= SURE.margin;
+const near = (a, b) => !!a && !!b && [0, 1, 2, 3].every(i => Math.abs(a[i] - b[i]) < a[2] * 0.15);
 let matcher = null, waiting = null, jobs = 0, scanned = [];
 
 function getMatcher(status) {
@@ -639,17 +643,19 @@ async function scan(alive) {
   }
   async function loop(worker) {
     const mine = ++scanRun;
-    let previous = '', away = 0, misses = 0;
+    let previous = '', before = null, streak = 0, away = 0, misses = 0;
     while (alive() && mine === scanRun) {
       if (video.videoWidth) {
-        const { found, box } = await ask(worker, video, video.videoWidth, video.videoHeight);
+        const seen = await ask(worker, video, video.videoWidth, video.videoHeight);
         if (mine !== scanRun || !alive()) return;
-        const top = found[0];
-        follow(box && top?.score >= SURE.empty ? box : null);
-        const sure = top && top.score >= SURE.score && margin(found) >= SURE.margin;
+        const { found, box } = seen, top = found[0];
+        follow(seen.outline && top?.score >= SURE.score - 0.06 ? box : null);
+        const sure = fits(seen);
+        streak = sure ? (top.id === previous && near(before, box) ? streak + 1 : 1) : 0;
+        before = box;
         // the same card counts again only after it has left the picture
         if (!top || top.score < SURE.empty) { if (++away > 3) lastSeen = ''; } else away = 0;
-        if (sure && top.id === previous && top.id !== lastSeen) { take(found); misses = 0; }
+        if (streak >= SURE.frames && top.id !== lastSeen) { take(found); misses = 0; }
         else if (!sure && ++misses === 25) status('Hold the card upright, fully in view, without glare.');
         previous = sure ? top.id : '';
       }

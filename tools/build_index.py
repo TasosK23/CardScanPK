@@ -92,15 +92,31 @@ def follow(image, n):
     places = [[C.box_buffer()[i * 5 + j] for j in range(4)] for i in range(C.locate(w, h))]
     gh = min(h, w * 88 / 63)
     places.append([(w - gh * 63 / 88 * .84) / 2, (h - gh * .84) / 2, gh * 63 / 88 * .84, gh * .84])
-    best = [(-1, -2.0)]
-    for place in places:
+    best, outline = [(-1, -2.0)], False
+    for k, place in enumerate(places):
         C.search(n, w, h, *place)
         found = [(C.index_buffer()[i], C.score_buffer()[i]) for i in range(5)]
         if found[0][1] > best[0][1]:
-            best = found
+            best, outline = found, k < len(places) - 1
         if best[0][1] >= 0.8:
             break
-    return best
+    return best, outline
+
+def table(rng):
+    """What the camera sees with no card: a table or room with grain, shapes and uneven light."""
+    W, H = 410, 730
+    base = tuple(rng.randrange(20, 235) for _ in range(3))
+    frame = Image.new('RGB', (W, H), base)
+    d = ImageDraw.Draw(frame)
+    for _ in range(rng.randrange(20, 300)):
+        x, y = rng.randrange(W), rng.randrange(H)
+        d.line([x, y, x + rng.randrange(8, 90), y + rng.randrange(-6, 7)], fill=tuple(max(0, v - rng.randrange(5, 60)) for v in base), width=rng.randrange(1, 5))
+    for _ in range(rng.randrange(0, 9)):   # books, phone, keyboard, window frames
+        x, y = rng.randrange(W), rng.randrange(H)
+        box = [x, y, x + rng.randrange(30, 280), y + rng.randrange(30, 380)]
+        fill = tuple(rng.randrange(256) for _ in range(3))
+        d.rectangle(box, fill=fill) if rng.random() < 0.6 else d.ellipse(box, fill=fill)
+    return frame.filter(ImageFilter.GaussianBlur(rng.uniform(0.3, 3)))
 
 def main():
     listing = json.loads(fetch(API) or b'[]')
@@ -165,11 +181,11 @@ def main():
             continue
         frame = anywhere(image, rng)
         start = time.time()
-        found = follow(frame, len(kept))
+        found, outline = follow(frame, len(kept))
         spent += time.time() - start
         first, score = found[0]
         margin = score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0)
-        accepted = score >= 0.66 and margin >= 0.05
+        accepted = score >= (0.68 if outline else 0.8) and margin >= 0.05
         count += 1
         hit += kept[first]['name'] == kept[i]['name']
         sure += accepted and kept[first]['name'] == kept[i]['name']
@@ -185,6 +201,15 @@ def main():
             d.rectangle([x, y, x + rng.randrange(20, 160), y + rng.randrange(20, 160)], fill=tuple(rng.randrange(256) for _ in range(3)))
         nothing.append(search(noise.filter(ImageFilter.GaussianBlur(2)), len(kept))[0][1])
     print('TEST not-a-card best score max', round(max(nothing), 3))
+    # no card in front of the camera: how often would one frame be accepted, before and after the outline rule?
+    old_rule = new_rule = 0
+    for _ in range(400):
+        found, outline = follow(table(rng), len(kept))
+        first, score = found[0]
+        margin = score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0)
+        old_rule += score >= 0.68 and margin >= 0.05
+        new_rule += score >= (0.68 if outline else 0.8) and margin >= 0.05
+    print(f'TEST no card 400 frames: accepted before {old_rule}, after {new_rule}')
 
 if __name__ == '__main__':
     main()
