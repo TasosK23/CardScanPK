@@ -1,5 +1,6 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.29.8';
+const APP_VERSION = '2026.12.29.9';
+const WHATS_NEW = 'You now get this message every time the app has updated.';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {
@@ -38,6 +39,25 @@ async function checkUpdate(manual) {
     } else if (manual) toast('You have the latest version');
   } catch { if (manual) toast('Could not check for updates'); }
 }
+// The phone often loads the new files by itself as the app opens, so also say so afterwards.
+// Stays until OK is tapped.
+function announceUpdated() {
+  const KEY = 'cardscannerpk-version';
+  let seen;
+  try { seen = localStorage.getItem(KEY); } catch { return; }
+  const remember = () => { try { localStorage.setItem(KEY, APP_VERSION); } catch {} };
+  if (seen === APP_VERSION) return;
+  // a first install has no saved version and no service worker yet: nothing was updated
+  if (!seen && !navigator.serviceWorker?.controller) return remember();
+  const box = document.createElement('div');
+  box.className = 'modal updated';
+  box.innerHTML = '<div class="mbox" role="alertdialog" aria-modal="true" aria-label="App updated"><h2>App updated</h2><p></p><p class="dim"></p><button class="main">OK</button></div>';
+  const [title, news] = box.querySelectorAll('p');
+  title.textContent = `You are now on version ${APP_VERSION}.`;
+  news.textContent = WHATS_NEW;
+  box.querySelector('button').onclick = () => { remember(); box.remove(); };
+  document.body.appendChild(box);
+}
 async function applyUpdate() {
   try {
     // Only this app's caches: other apps live on the same web address.
@@ -46,6 +66,7 @@ async function applyUpdate() {
   } catch {}
   location.reload();
 }
+announceUpdated();
 checkUpdate(false);
 setInterval(() => checkUpdate(false), 20 * 60 * 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(false); });
