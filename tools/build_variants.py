@@ -1,5 +1,5 @@
 """Collects special versions (Cosmos holo, stamped, pattern...) and their TCGplayer prices from tcgcsv.com."""
-import json, re, sys, time, urllib.request
+import json, os, re, sys, time, urllib.request
 from datetime import datetime, timezone
 
 BASE = 'https://tcgcsv.com/tcgplayer/3'  # category 3 = English Pokemon
@@ -54,6 +54,7 @@ def main():
     # Never replace good data with a partial download.
     if failed > 3 or not cards:
         sys.exit(f'{failed} sets failed, keeping the old file')
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, 'w') as f:
         json.dump({'updated': datetime.now(timezone.utc).date().isoformat(), 'cards': cards}, f, separators=(',', ':'), sort_keys=True)
     print(len(cards), 'cards with special versions')
