@@ -683,6 +683,7 @@ async function scan(alive) {
   // One screen for one card: picture, value, finish, condition and (single mode) folder.
   function editor(item, fromList) {
     current = fromList ? null : item;
+    const bulk = !fromList && scanMode === 'bulk'; // the folder is asked once, for the whole pile
     let folder = startFolder();
     const draw = () => {
       if (!alive() || sheet.hidden) return;
@@ -693,9 +694,9 @@ async function scan(alive) {
             ${item.others.length ? `<button type="button" class="link${item.twins ? ' warn' : ''}" data-act="wrong">${item.twins ? 'Same art in other sets. Check the number' : 'Wrong card?'}</button>` : ''}</div></div>
         <div class="body">${item.finishes ? `<div class="sub">Finish</div>${finishPicker(item.finishes, item.finish)}<div class="sub">Condition</div>${conditionPicker(item.condition)}`
           : item.failed ? '<p>Could not load this card. Check your connection.</p><button type="button" data-act="retry">Try again</button>' : '<p class="center">Loading…</p>'}
-          ${!fromList && item.finishes ? '<div class="sub">Save to</div><div id="where"></div>' : ''}</div>
+          ${!fromList && !bulk && item.finishes ? '<div class="sub">Save to</div><div id="where"></div>' : ''}</div>
         <div class="foot">${fromList ? '<button type="button" data-act="drop">Remove</button><button type="button" class="main" data-act="back">Done</button>'
-          : `<button type="button" data-act="skip">Skip</button><button type="button" class="main" data-act="add" ${item.finishes ? '' : 'disabled'}>Add to collection</button>`}</div>`;
+          : `<button type="button" data-act="skip">${bulk ? 'No' : 'Skip'}</button><button type="button" class="main" data-act="add" ${item.finishes ? '' : 'disabled'}>${bulk ? 'Yes, add' : 'Add to collection'}</button>`}</div>`;
       const where = sheet.querySelector('#where');
       if (where) folderPicker(where, folder, v => { folder = v; });
       sheet.onclick = onClick;
@@ -710,7 +711,13 @@ async function scan(alive) {
       else if (b.dataset.act === 'back') return review();
       else if (b.dataset.act === 'drop') { scanned.splice(scanned.indexOf(item), 1); return scanned.length ? review() : close(); }
       else if (b.dataset.act === 'wrong') return wrong(item, fromList);
-      else if (b.dataset.act === 'add') {
+      else if (b.dataset.act === 'add' && bulk) {
+        scanned.unshift(item);
+        buzz(40);
+        finder.classList.add('hit'); setTimeout(() => finder.classList.remove('hit'), 450);
+        status(`${item.name} #${item.number} added. Next card.`);
+        return close();
+      } else if (b.dataset.act === 'add') {
         addEntry(item.card, item.finish, item.condition, item.qty, folder, picture(item.image));
         state.settings.folder = folder;
         save(); buzz(40); toast(folder ? `Added to ${folder}` : 'Added');
@@ -776,40 +783,7 @@ async function scan(alive) {
     lastSeen = best.id;
     buzz(60);
     if (scanMode === 'single') return editor(item, false);
-    confirmCard(item);
-  }
-
-  // Bulk mode: nothing joins the pile until you have said it is the right card.
-  function confirmCard(item) {
-    current = item;
-    open(`<div class="body scroll center">${item.image ? `<img class="hero" alt="${esc(item.name)}" src="${esc(art(picture(item.image), 'high'))}">` : ''}
-        <div class="big">${esc(item.name)}</div><div class="dim" id="which">#${esc(item.number)}</div>
-        ${item.twins ? '<div class="warn">Same art in other sets. Check the number.</div>' : ''}
-        ${item.others.length ? '<button type="button" class="link" data-act="wrong">See other matches</button>' : ''}</div>
-      <div class="foot"><button type="button" data-act="no">No</button><button type="button" class="main" data-act="yes">Yes, add</button></div>`);
-    fill(item).then(() => { const which = sheet.querySelector('#which'); if (current === item && which && item.card) which.textContent = `${item.card.set.name} · #${item.number}`; });
-    sheet.onclick = ev => {
-      const act = ev.target.closest('button')?.dataset.act;
-      if (act === 'no') return close();
-      if (act === 'wrong') return others(item);
-      if (act !== 'yes') return;
-      scanned.unshift(item);
-      buzz(40);
-      finder.classList.add('hit'); setTimeout(() => finder.classList.remove('hit'), 450);
-      status(`${item.name} #${item.number} added. Next card.`);
-      close();
-    };
-  }
-  function others(item) {
-    open(`<div class="sub">Tap the right card</div><div class="body scroll"><div class="grid">${item.others.map(f => `<button type="button" class="pick" data-pick="${esc(f.id)}">${f.image ? `<img alt="" src="${esc(art(picture(f.image), 'low'))}">` : ''}${esc(f.name)} #${esc(f.number)}</button>`).join('')}</div></div>
-      <div class="foot"><button type="button" data-act="back">Back</button></div>`);
-    sheet.onclick = ev => {
-      const b = ev.target.closest('button');
-      if (!b) return;
-      const other = item.others.find(f => f.id === b.dataset.pick);
-      if (other) Object.assign(item, { id: other.id, name: other.name, number: other.number, image: other.image || '', card: null, finishes: null, twins: false });
-      confirmCard(item);
-    };
+    editor(item, false); // bulk asks the same things: nothing joins the pile until you say yes
   }
 
   // Moves the yellow outline onto the card. The video is cropped to fill the frame, so convert.
