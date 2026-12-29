@@ -198,12 +198,15 @@ function home() {
   const count = state.cards.reduce((n, e) => n + e.qty, 0);
   const unpriced = state.cards.filter(e => e.price[cur()] == null).length;
   view.innerHTML = `<h1>My collection</h1>
-    <div class="banner"><div>Estimated value</div><div class="big" id="total"></div>
+    <div class="banner"><div class="row"><span class="grow">Estimated value</span><button type="button" id="eye">${state.settings.hideValue ? 'Show' : 'Hide'}</button></div><div class="big" id="total"></div>
     <div>${count} card${count === 1 ? '' : 's'}${unpriced ? ` (${unpriced} without a price)` : ''}</div></div>
-    ${points.length > 1 ? `<div class="box"><div class="dim" id="point">Value over time</div><svg id="chart" viewBox="0 0 300 90" preserveAspectRatio="none"><polyline fill="none" stroke="#38d9c5" stroke-width="3" points="${line}"/></svg></div>` : ''}
+    ${points.length > 1 && !state.settings.hideValue ? `<div class="box"><div class="dim" id="point">Value over time</div><svg id="chart" viewBox="0 0 300 90" preserveAspectRatio="none"><polyline fill="none" stroke="#38d9c5" stroke-width="3" points="${line}"/></svg></div>` : ''}
     ${state.cards.length ? `<h2>Most valuable</h2>${best.map(entryRow).join('')}<h2>Recently added</h2>${recent.map(entryRow).join('')}`
       : '<a class="box" href="#/scan">No cards yet. Tap here to scan your first one.</a>'}`;
-  countTo(document.getElementById('total'), total(state.cards));
+  if (state.settings.hideValue) document.getElementById('total').textContent = '••••';
+  else countTo(document.getElementById('total'), total(state.cards));
+  // remembered with the collection, so it stays hidden after the app is closed
+  document.getElementById('eye').onclick = () => { state.settings.hideValue = !state.settings.hideValue; save(); home(); };
   const chart = document.getElementById('chart');
   if (chart) chart.onpointerdown = chart.onpointermove = ev => {
     const r = chart.getBoundingClientRect();
@@ -425,7 +428,7 @@ function collection() {
   const draw = () => {
     const t = filters.text.toLowerCase();
     const list = state.cards.filter(e => (filters.folder === 'All' || e.folder === filters.folder) && (e.name + ' ' + e.set).toLowerCase().includes(t)).sort((a, b) => (filters.dir === 'asc' ? 1 : -1) * SORTS[filters.sort](a, b));
-    document.getElementById('list').innerHTML = `<div class="dim">${money(total(list))}</div>` +
+    document.getElementById('list').innerHTML = `<div class="dim">${state.settings.hideValue ? '••••' : money(total(list))}</div>` +
       (list.length ? `<div class="tiles cols${state.settings.grid || 2}${picking ? ' picking' : ''}">${list.map(tile).join('')}</div>` : '<div class="dim">No cards here yet.</div>');
     if (picking) view.querySelectorAll('.tile').forEach(el => mark(el, state.cards.find(x => x.uid === el.dataset.uid)));
     bar();
