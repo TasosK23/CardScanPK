@@ -28,8 +28,8 @@ def embed(image):
 def corners_of(frame):
     out = DETECT.run(None, {DETECT.get_inputs()[0].name: tensor(frame, 384)})
     pts = np.clip(out[0].ravel()[:8], 0, 1).reshape(4, 2) * frame.size
-    s, d = pts.sum(1), pts[:, 1] - pts[:, 0]
-    quad = np.array([pts[s.argmin()], pts[d.argmin()], pts[s.argmax()], pts[d.argmax()]])
+    centre = pts.mean(0)                        # go round the middle, so no corner is taken twice
+    quad = pts[np.argsort(np.arctan2(pts[:, 1] - centre[1], pts[:, 0] - centre[0]))]
     edges = np.linalg.norm(quad - np.roll(quad, -1, 0), axis=1)
     return np.roll(quad, -int(edges.argmin()), 0), float(out[2].ravel()[0])
 
@@ -43,6 +43,13 @@ def perspective(src, dst):
 
 def flatten(frame, quad):
     return frame.transform((448, 448), Image.PERSPECTIVE, perspective(quad, [(0, 0), (447, 0), (447, 447), (0, 447)]), Image.BILINEAR)
+
+def art(flat):
+    """The picture window of a flattened card. A reverse holo shines everywhere except here."""
+    return flat.crop((36, 49, 412, 211))
+
+def stored(image):
+    return np.clip(np.round(embed(image) * SCALE), -127, 127).astype(np.int8)
 
 EXTRA = 'https://tcgplayer-cdn.tcgplayer.com/product/{}_in_1000x1000.jpg'
 
@@ -78,7 +85,7 @@ def build():
             batch = todo[at:at + 200]
             for card, image in zip(batch, pool.map(picture, batch)):
                 if image:
-                    old[(card[0], card[3])] = np.clip(np.round(embed(image) * SCALE), -127, 127).astype(np.int8)
+                    old[(card[0], card[3])] = stored(image)
             if at % 2000 == 0:
                 print(at + len(batch), flush=True)
     have = [c for c in cards if (c[0], c[3]) in old]
@@ -87,6 +94,26 @@ def build():
     np.stack([old[(c[0], c[3])] for c in have]).tofile('data/neural.bin')
     json.dump({'dim': 128, 'cards': have}, open('data/neural.json', 'w'), separators=(',', ':'))
     open('data/neural.ver', 'w').write(f'{len(have)}-{int(time.time())}\n')
+    build_art(have)
+
+def build_art(cards):
+    old = {}
+    if os.path.exists('data/neural_art.json'):
+        keys = json.load(open('data/neural_art.json'))
+        blob = np.fromfile('data/neural_art.bin', np.int8).reshape(len(keys), 128)
+        old = {tuple(k): blob[i] for i, k in enumerate(keys)}
+    todo = [c for c in cards if (c[0], c[3]) not in old]
+    print(len(todo), 'picture windows to read', flush=True)
+    with ThreadPoolExecutor(12) as pool:
+        for at in range(0, len(todo), 200):
+            batch = todo[at:at + 200]
+            for card, image in zip(batch, pool.map(picture, batch)):
+                if image:
+                    old[(card[0], card[3])] = stored(art(image.resize((448, 448), Image.BILINEAR)))
+            if at % 2000 == 0:
+                print(at + len(batch), flush=True)
+    np.stack([old.get((c[0], c[3]), np.zeros(128, np.int8)) for c in cards]).tofile('data/neural_art.bin')
+    json.dump([[c[0], c[3]] for c in cards], open('data/neural_art.json', 'w'), separators=(',', ':'))
 
 # ---------- tests ----------
 
@@ -149,22 +176,33 @@ def test():
     ref = np.fromfile('data/neural.bin', np.int8).reshape(len(cards), 128).astype(np.float32)
     ref /= np.linalg.norm(ref, axis=1, keepdims=True)
     where = {c[0]: i for i, c in enumerate(cards)}
+    windows = np.fromfile('data/neural_art.bin', np.int8).reshape(len(cards), 128).astype(np.float32)
+    windows /= np.maximum(1, np.linalg.norm(windows, axis=1, keepdims=True))
+    combine = {'whole': lambda a, b: a, 'window': lambda a, b: b, 'best': lambda a, b: np.maximum(a, b), 'mean': lambda a, b: (a + b) / 2}
 
     def recognise(frame):
         quad, sharp = corners_of(frame)
         try:
             flat = flatten(frame, quad)
         except np.linalg.LinAlgError:        # the four corners fell on top of each other: no card
-            return 0, [], 0.0, 0.0, sharp
-        best = max((ref @ embed(f) for f in (flat, flat.rotate(180))), key=lambda s: s.max())
-        order = np.argsort(-best)[:30]
-        first = order[0]
-        other = next(best[i] for i in order if cards[i][1] != cards[first][1])
-        return first, [cards[i][1] for i in order[:5]], float(best[first]), float(best[first] - other), sharp
+            return {k: (0, [], 0.0, 0.0, sharp) for k in combine}
+        sides = [(ref @ embed(f), windows @ embed(art(f))) for f in (flat, flat.rotate(180))]
+        out = {}
+        for way, f in combine.items():
+            best = max((f(a, b) for a, b in sides), key=lambda x: x.max())
+            order = np.argsort(-best)[:30]
+            first = order[0]
+            other = next(best[i] for i in order if cards[i][1] != cards[first][1])
+            out[way] = first, [cards[i][1] for i in order[:5]], float(best[first]), float(best[first] - other), sharp
+        return out
 
     def measure(label, group, kind):
         start = time.time()
-        rows = [(recognise(scene(image, kind, random.Random(k * 7 + 3))), i) for k, (i, image) in enumerate(group)]
+        every = [(recognise(scene(image, kind, random.Random(k * 7 + 3))), i) for k, (i, image) in enumerate(group)]
+        for way in combine:
+            report(f'{way:6} {label}', kind, [(r[way], i) for r, i in every], start)
+
+    def report(label, kind, rows, start):
         right = [r[0][0] for r in rows if cards[r[0][0]][1] == cards[r[1]][1]]
         five = sum(cards[i][1] in r[1] for r, i in rows)
         good = [r for r, i in rows if cards[r[0]][1] == cards[i][1]]
@@ -190,9 +228,9 @@ def test():
     for i, image in second:
         if cards[i][0] in named:
             for kind in ('any angle', 'reverse', 'strong reverse'):
-                got = [recognise(scene(image, kind, random.Random(n)))[0] for n in range(20)]
-                print(f'TEST {cards[i][1]} {kind}: {sum(cards[g][1] == cards[i][1] for g in got)}/20', flush=True)
-    empty = [recognise(scene(Image.new('RGB', (300, 420), (90, 80, 70)), 'any angle', random.Random(n))) for n in range(60)]
+                got = [recognise(scene(image, kind, random.Random(n))) for n in range(20)]
+                print(f'TEST {cards[i][1]} {kind}:', ' '.join(f"{w} {sum(cards[g[w][0]][1] == cards[i][1] for g in got)}/20" for w in combine), flush=True)
+    empty = [recognise(scene(Image.new('RGB', (300, 420), (90, 80, 70)), 'any angle', random.Random(n)))['mean'] for n in range(60)]
     print('TEST no card: sharp p90', np.percentile([r[4] for r in empty], 90), 'score p90', np.percentile([r[2] for r in empty], 90), 'margin p90', np.percentile([r[3] for r in empty], 90))
 
 if __name__ == '__main__':
