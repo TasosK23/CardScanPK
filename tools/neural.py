@@ -152,7 +152,10 @@ def test():
 
     def recognise(frame):
         quad, sharp = corners_of(frame)
-        flat = flatten(frame, quad)
+        try:
+            flat = flatten(frame, quad)
+        except np.linalg.LinAlgError:        # the four corners fell on top of each other: no card
+            return 0, [], 0.0, 0.0, sharp
         best = max((ref @ embed(f) for f in (flat, flat.rotate(180))), key=lambda s: s.max())
         order = np.argsort(-best)[:30]
         first = order[0]
