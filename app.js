@@ -664,7 +664,9 @@ async function scan(alive) {
       <div class="seg"><button type="button" data-mode="single">Single</button><button type="button" data-mode="bulk">Bulk</button></div>
       <button type="button" id="torch" hidden>Light</button><button type="button" id="keys">Number</button>
       <label class="tool">Photo<input type="file" id="photo" accept="image/*"></label></div>
-    <div class="stage"><div class="finder"><video id="video" playsinline muted></video><div class="outline"></div></div>
+    <div class="stage"><div class="finder"><video id="video" playsinline muted></video><div class="outline"></div>
+        <div class="numbox" id="numbox" hidden><span>Card number here</span></div>
+        <button type="button" id="typeit" hidden>Type it instead</button></div>
       <div class="status" id="status" aria-live="polite">Starting camera…</div>
       <div class="guess" id="guess" hidden></div>
       <div class="strip" id="strip"></div>
@@ -847,21 +849,22 @@ async function scan(alive) {
       };
     };
     offer([]);
+    if (state.settings.readNumber) return readLoop(mine, offer);
     let next = 0, hold = -1, seenAt = performance.now(), outlineAt = 0, unsureSince = performance.now();
     const since = (now, ms) => recent.filter(f => now - f.at < ms);
 
     // The art is not coming through: read the printed number instead.
-    let reading = false;
+    let reading = false, looks = 0;
     const byNumber = async box => {
       reading = true;
       try {
-        const text = await readNumber(video, box);
+        const [x, y, w, h] = box, vw = video.videoWidth, vh = video.videoHeight;
+        const text = await readNumber(video, [x * vw, (y + h * 0.84) * vh, w * vw, h * vh * 0.18], looks++);
         if (!text || !alive() || mine !== scanRun) return;
-        const cards = (await findCards(text)).filter(c => c.rank > 0);   // the set size has to fit too
+        const cards = await numbered(text);
         if (!cards.length || !alive() || mine !== scanRun) return;
         const seen = new Set(recent.flatMap(f => f.maybe.map(c => c.id)));
-        const agreed = cards.filter(c => seen.has(c.id)), list = (agreed.length ? agreed : cards).slice(0, 3)
-          .map(c => ({ id: c.id, name: c.name, number: c.localId, image: c.image ? c.image.split('/en/').pop() : '', score: 1 }));
+        const agreed = cards.filter(c => seen.has(c.id)), list = agreed.length ? agreed : cards;
         if (list.some(c => c.id === lastSeen)) return;
         if (list.length === 1) { recent = []; offer([]); take(list); }
         else { offer(list); offeredByNumber = performance.now(); }
@@ -900,7 +903,7 @@ async function scan(alive) {
       const likely = [...seenOften.values()].filter(x => x.times >= 3 && x.card.id !== lastSeen)
         .sort((a, b) => b.total - a.total).slice(0, 3).map(x => x.card);
       const card = since(now, 1500).some(f => f.card);                  // gone when the card leaves
-      if (!sure && card && box && !reading && now - unsureSince > 700) byNumber(box);
+      if (!sure && box && (card || top?.score >= SURE.maybe) && !reading && now - unsureSince > 700) byNumber(box);
       if (now - offeredByNumber < 4000) return;                          // leave the number's choices up
       if (card && likely.length && now - unsureSince > 1500) offer(likely);
       else if (sure || !card) offer([]);
@@ -925,14 +928,40 @@ async function scan(alive) {
     pool.forEach(work);
   }
 
+  // Number mode: read the box again and again, each time cleaned up another way.
+  async function readLoop(mine, offer) {
+    const live = () => alive() && mine === scanRun;
+    let looks = 0, empty = 0;
+    follow(null);
+    while (live()) {
+      try {
+        const text = video.videoWidth ? await readNumber(video, under($('numbox')), looks++) : '';
+        if (!live()) return;
+        if (!text) { if (++empty > 6) lastSeen = ''; }       // the card has left: it may be scanned again
+        else {
+          empty = 0;
+          status(`Read ${text}…`);
+          const list = await numbered(text);
+          if (!live()) return;
+          if (!list.length) status(`Read ${text}, but no set has that number. Hold steady.`);
+          else if (list.some(c => c.id === lastSeen)) status('Same card. Show the next one.');
+          else if (list.length === 1) { offer([]); take(list); return; }
+          else { offer(list); status('More than one card has that number. Tap yours.'); }
+        }
+      } catch { status('The number reader could not load. Check your connection.'); await new Promise(ok => setTimeout(ok, 2000)); }
+      await new Promise(ok => setTimeout(ok, 60));
+    }
+  }
+
   view.querySelector('.seg').onclick = ev => {
     const mode = ev.target.dataset.mode;
     if (!mode || mode === scanMode) return;
     scanMode = mode;
     status(mode === 'bulk' ? 'Show cards one by one, then press Done' : 'Show a card to the camera.');
+    if (state.settings.readNumber) status('Fill the box with the bottom of the card');
     current = null; sheet.hidden = true; drawStrip(); resume();
   };
-  $('keys').onclick = () => {
+  $('typeit').onclick = () => {
     open(`<form class="row" id="typed"><input id="num" placeholder="Card number, e.g. 029/086" autocomplete="off" enterkeyhint="search"><button>Find</button></form>
       <div class="body scroll" id="hits"></div><div class="foot"><button type="button" data-act="back">Back</button></div>`);
     let cards = [];
@@ -956,6 +985,27 @@ async function scan(alive) {
       } else if (b.dataset.act === 'back') close();
     };
   };
+  // Number: read the printed number instead of matching the picture.
+  const showMode = () => {
+    const on = !!state.settings.readNumber;
+    $('keys').classList.toggle('on', on);
+    $('numbox').hidden = $('typeit').hidden = !on;
+    view.querySelector('.outline').hidden = on;
+    status(on ? 'Fill the box with the bottom of the card' : 'Show a card to the camera.');
+  };
+  $('keys').onclick = () => {
+    state.settings.readNumber = !state.settings.readNumber;
+    save(); close(); showMode();
+  };
+  // the part of the camera picture that lies under an element on the screen
+  const under = element => {
+    const seen = finder.getBoundingClientRect(), r = element.getBoundingClientRect(), vw = video.videoWidth, vh = video.videoHeight;
+    const scale = Math.max(seen.width / vw, seen.height / vh), left = (seen.width - vw * scale) / 2, top = (seen.height - vh * scale) / 2;
+    return [(r.left - seen.left - left) / scale, (r.top - seen.top - top) / scale, r.width / scale, r.height / scale];
+  };
+  // The cards that carry this number in a set of that size, as entries take() and offer() understand.
+  const numbered = async text => (await findCards(text)).filter(c => c.rank > 0).slice(0, 3)
+    .map(c => ({ id: c.id, name: c.name, number: c.localId, image: c.image ? c.image.split('/en/').pop() : '', score: 1 }));
   $('photo').onchange = async ev => {
     const file = ev.target.files[0];
     ev.target.value = '';
@@ -1000,7 +1050,7 @@ async function scan(alive) {
   try {
     ready = await getMatcher();
     if (!alive() || !camera) return;
-    status('Show a card to the camera.');
+    showMode();
     resume();
     numberReader().catch(() => {}); // ready for the first card that needs it
   } catch { status('The scanner could not load. Check your connection, or use Number.'); }

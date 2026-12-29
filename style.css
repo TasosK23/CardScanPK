@@ -277,3 +277,12 @@ main.scanning{height:calc(100dvh - 90px - env(safe-area-inset-bottom))}
 .pilecard .choices button{min-height:32px;padding:4px 8px;font-size:12px}
 .pilecard .conditions{grid-template-columns:repeat(4,1fr)}
 .pilecard .sub{margin:6px 2px 0}
+
+/* number reading */
+.numbox{position:absolute;left:7%;right:7%;top:40%;height:17%;border:3px solid #ffcb3d;border-radius:14px;box-shadow:0 0 0 100vmax rgba(0,0,0,.45);pointer-events:none}
+.numbox span{position:absolute;left:0;right:0;bottom:100%;margin-bottom:8px;text-align:center;color:#fff;font-weight:700;text-shadow:0 1px 4px #000}
+.numbox[hidden],#typeit[hidden]{display:none}
+#typeit{position:absolute;left:50%;transform:translateX(-50%);top:64%;white-space:nowrap}
+.scanbar #keys.on{background:var(--accent);color:#17140a;font-weight:700}
+.scanbar button#keys.on{background:var(--accent)!important;color:#17140a!important}
+.finder button#typeit{width:auto;margin:0;padding:8px 18px;background:rgba(0,0,0,.75);color:#fff}
