@@ -24,7 +24,8 @@ static float out_score[BEST];
 /* Glare: in camera frames, pixels burnt out to white carry no picture, so they are left out. */
 int mask_glare = 1;
 static int skipping;                           /* on only while looking at a camera frame */
-#define BLOWN 248
+int blown = 248;
+#define BLOWN blown
 
 static float root(float x) { return __builtin_sqrtf(x); }
 
@@ -142,6 +143,41 @@ static void keep(int *idx, float *score, int k, int i, float s) {
     score[p] = s; idx[p] = i;
 }
 
+/* Glare or a torch hides part of a card. So the few best candidates are compared again piece by piece,
+   each piece levelled on its own, and the worst pieces are left out. */
+int tiles_x = 4, tiles_y = 5, keep_percent = 70, mix_percent = 50;
+#define RECHECK 100
+int recheck = 30;
+
+static float piece(const int8_t *a, const int8_t *b, int gw, int x0, int x1, int y0, int y1) {
+    int n = 0, sa = 0, sb = 0, aa = 0, bb = 0, ab = 0;
+    for (int y = y0; y < y1; y++)
+        for (int x = x0; x < x1; x++) {
+            int p = a[y * gw + x], q = b[y * gw + x];
+            n++; sa += p; sb += q; aa += p * p; bb += q * q; ab += p * q;
+        }
+    float va = aa - (float)sa * sa / n, vb = bb - (float)sb * sb / n;
+    if (va < n * 16.0f || vb < n * 16.0f) return 0;       /* flat or burnt out: tells nothing */
+    return (ab - (float)sa * sb / n) / root(va * vb);
+}
+
+static float by_pieces(const int8_t *a, const int8_t *b) {
+    float v[48];
+    int n = 0;
+    for (int j = 0; j < tiles_y; j++)
+        for (int i = 0; i < tiles_x; i++) {
+            float c = piece(a, b, LW, LW * i / tiles_x, LW * (i + 1) / tiles_x, LH * j / tiles_y, LH * (j + 1) / tiles_y);
+            int p = n++;
+            for (; p > 0 && v[p - 1] < c; p--) v[p] = v[p - 1];
+            v[p] = c;
+        }
+    int kept = n * keep_percent / 100;
+    if (kept < 1) kept = 1;
+    float sum = 0;
+    for (int i = 0; i < kept; i++) sum += v[i];
+    return sum / kept;
+}
+
 /* The card should be at (x,y,cw,ch); it is rarely exact, so nearby sizes and positions are tried too.
    First a quick pass over every card, then a careful pass over the best SHORTLIST. */
 void search(int n, int w, int h, float x, float y, float cw, float ch) {
@@ -172,7 +208,8 @@ void search(int n, int w, int h, float x, float y, float cw, float ch) {
         keep(short_idx, short_score, SHORTLIST, c, best);
     }
 
-    for (int i = 0; i < SHORTLIST; i++) fine[i] = short_score[i];
+    static float at_scale[SHORTLIST], at_x[SHORTLIST], at_y[SHORTLIST];
+    for (int i = 0; i < SHORTLIST; i++) { fine[i] = short_score[i]; at_scale[i] = 1; at_x[i] = at_y[i] = 0; }
     static int8_t f[DIM];
     for (int s = 0; s < 8; s++)
         for (int a = -3; a <= 3; a++)
@@ -183,9 +220,39 @@ void search(int n, int w, int h, float x, float y, float cw, float ch) {
                 float v2 = (float)dot(f, f), fn = root(v2 > 1 ? v2 : 1);
                 for (int i = 0; i < SHORTLIST && short_idx[i] >= 0; i++) {
                     float v = dot(f, cards + short_idx[i] * DIM) / (fn * norms[short_idx[i]]);
-                    if (v > fine[i]) fine[i] = v;
+                    if (v > fine[i]) { fine[i] = v; at_scale[i] = scale; at_x[i] = 0.022f * a; at_y[i] = 0.022f * b; }
                 }
             }
+
+    if (mix_percent) {
+        static int top[RECHECK];
+        static float high[RECHECK];
+        for (int i = 0; i < recheck; i++) { top[i] = -1; high[i] = -2; }
+        for (int i = 0; i < SHORTLIST && short_idx[i] >= 0; i++) keep(top, high, recheck, i, fine[i]);
+        float mix = mix_percent / 100.0f;
+        for (int t = 0; t < recheck && top[t] >= 0; t++) {
+            int i = top[t];
+            float best = -2;
+            for (int s = -1; s <= 1; s++)
+                for (int a = -1; a <= 1; a++)
+                    for (int b = -1; b <= 1; b++) {
+                        float scale = at_scale[i] + 0.02f * s, nw = cw * scale, nh = ch * scale;
+                        describe(image, w, h, x + (cw - nw) / 2 + cw * (at_x[i] + 0.011f * a), y + (ch - nh) / 2 + ch * (at_y[i] + 0.011f * b), nw, nh, f);
+                        flatten(f);
+                        float v = by_pieces(f, cards + short_idx[i] * DIM);
+                        if (v > best) best = v;
+                    }
+            fine[i] = mix * best + (1 - mix) * high[t];
+        }
+        /* cards that were not rechecked must not overtake the rechecked ones */
+        float floor = 2;
+        for (int t = 0; t < recheck && top[t] >= 0; t++) if (fine[top[t]] < floor) floor = fine[top[t]];
+        for (int i = 0; i < SHORTLIST && short_idx[i] >= 0; i++) {
+            int checked = 0;
+            for (int t = 0; t < recheck; t++) if (top[t] == i) checked = 1;
+            if (!checked && fine[i] >= floor) fine[i] = floor - 0.001f;
+        }
+    }
 
     skipping = 0;
     for (int i = 0; i < BEST; i++) { out_index[i] = -1; out_score[i] = -2; }

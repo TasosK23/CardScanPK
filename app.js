@@ -384,7 +384,7 @@ function databaseNotice(added) {
 // A card counts when its outline is seen and it matches the same picture `frames` times within the last
 // `window` pictures (glare flickers, so they need not be in a row). Without an outline the match has to be far stronger (`blind`).
 // A weaker match must also be clearly ahead of the next card (`clear`); a `strong` one needs less of a lead.
-const SURE = { score: 0.72, blind: 0.84, strong: 0.8, margin: 0.05, clear: 0.1, empty: 0.58, frames: 3, window: 6, maybe: 0.62, solid: 0.65, edged: 0.5 };
+const SURE = { score: 0.68, blind: 0.8, strong: 0.76, margin: 0.03, clear: 0.05, empty: 0.5, frames: 3, window: 6, maybe: 0.55, solid: 0.65, edged: 0.5 };
 const fits = ({ found, outline, solid }) => !!found[0] && found[0].score >= (outline && solid >= SURE.edged ? SURE.score : SURE.blind) 
   && margin(found) >= (found[0].score >= SURE.strong ? SURE.margin : SURE.clear);
 let matcher = null, waiting = null, jobs = 0, scanned = [];
@@ -430,7 +430,7 @@ async function ask(worker, source, width, height, tilt = 0) {
   return { found, outline, solid, box: [left / canvas.width, top / canvas.height, w / canvas.width, h / canvas.height] };
 }
 // Tried in turn while unsure; the one that works is kept.
-const TILTS = [0, 9, -9];
+const TILTS = [0, 7, -7, 12, -12];
 const margin = found => found[0].score - (found.find(f => f.name !== found[0].name)?.score || 0);
 
 // ---------- scanning ----------
@@ -700,8 +700,8 @@ async function scan(alive) {
           }));
           const likely = [...seenOften.values()].filter(x => x.times >= 3 && x.card.id !== lastSeen)
             .sort((a, b) => b.total - a.total).slice(0, 3).map(x => x.card);
-          // while unsure the picture is turned every frame, so an upright card shows its edges in one of three
-          const card = recent.slice(-4).some(f => f.card);                  // gone when the card leaves
+          // while unsure the picture is turned every frame, so an upright card shows its edges in one of five
+          const card = recent.slice(-6).some(f => f.card);                  // gone when the card leaves
           if (card && likely.length && misses >= 8) offer(likely);
           else if (sure || !card) offer([]);
         }

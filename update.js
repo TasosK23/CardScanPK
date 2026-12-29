@@ -1,6 +1,6 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.29.17';
-const WHATS_NEW = 'Closest matches appear only when a card is really in view.';
+const APP_VERSION = '2026.12.29.18';
+const WHATS_NEW = 'Much better recognition with glare, flashlight and tilted cards.';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {

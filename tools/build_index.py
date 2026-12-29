@@ -127,7 +127,7 @@ def table(rng):
 
 def accepts(score, margin, outline):
     """The same rule as fits() in app.js."""
-    return score >= (0.72 if outline else 0.84) and margin >= (0.05 if score >= 0.8 else 0.1)
+    return score >= (0.68 if outline else 0.8) and margin >= (0.03 if score >= 0.76 else 0.05)
 
 def hard(card, kind, rng):
     """A camera frame with the troubles real scanning has."""
@@ -171,6 +171,18 @@ def hard(card, kind, rng):
         frame = Image.composite(Image.new('RGB', (W, H), 'white'), frame, plastic.filter(ImageFilter.GaussianBlur(1.5)))
     return frame.filter(ImageFilter.GaussianBlur(rng.uniform(0.4, 1.1)))
 
+
+def fingers(rng):
+    """A hand in view and no card."""
+    frame = Image.new('RGB', (410, 730), tuple(rng.randrange(30, 190) for _ in range(3)))
+    d = ImageDraw.Draw(frame)
+    d.rectangle([0, 0, 410, rng.randrange(60, 200)], fill=tuple(rng.randrange(20, 220) for _ in range(3)))
+    for _ in range(rng.randrange(1, 5)):
+        x, y = rng.randrange(-80, 300), rng.randrange(150, 700)
+        skin = (rng.randrange(90, 220), rng.randrange(60, 150), rng.randrange(40, 120))
+        d.line([x - 150, y + 120, x + 60, y], fill=skin, width=rng.randrange(70, 150))
+        d.ellipse([x, y - 60, x + 140, y + 60], fill=skin)
+    return frame.filter(ImageFilter.GaussianBlur(rng.uniform(0.5, 4)))
 
 def main():
     listing = json.loads(fetch(API) or b'[]')
@@ -245,27 +257,30 @@ def main():
         sure += accepted and kept[first]['name'] == kept[i]['name']
         bad += accepted and kept[first]['name'] != kept[i]['name']
     print(f'TEST anywhere {count} frames: right name {hit / count:.1%}, accepted right {sure / count:.1%}, accepted wrong {bad / count:.1%}, {spent / count * 1000:.0f} ms')
-    # glare, torch light, holo shine and plastic holders
-    for kind in ('clean', 'tilt', 'glare', 'torch', 'holo', 'sleeve'):
-        r = random.Random(7)
-        three = ok = bad = total = 0
-        for i, image in list(zip(sample, images))[:200]:
-            if not image:
-                continue
-            frame = hard(image, kind, r)
-            for angle in (0, 9, -9):   # the app tries these in turn while unsure
-                found, outline = follow(frame.rotate(angle, resample=Image.BICUBIC), len(kept))
-                first, score = found[0]
-                if accepts(score, score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0), outline):
-                    break
+    # tilt, glare, torch light, holo shine and plastic holders, on cards not used to choose the settings
+    fresh = random.Random(2027).sample(range(len(kept)), 250)
+    with ThreadPoolExecutor(8) as pool:
+        pictures = [(i, p) for i, p in zip(fresh, pool.map(picture, [kept[i] for i in fresh])) if p]
+    def look(frame):
+        """As the app does it: turn a little and try again while unsure."""
+        for angle in (0, 7, -7, 12, -12):
+            found, outline = follow(frame.rotate(angle, resample=Image.BICUBIC) if angle else frame, len(kept))
             first, score = found[0]
-            margin = score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0)
-            total += 1
-            three += any(kept[j]['name'] == kept[i]['name'] for j, _ in found[:3])
-            taken = accepts(score, margin, outline)
-            ok += taken and kept[first]['name'] == kept[i]['name']
-            bad += taken and kept[first]['name'] != kept[i]['name']
-        print(f'TEST hard {kind}: accepted right {ok / total:.0%}, wrong {bad / total:.1%}, in top three {three / total:.0%}')
+            if accepts(score, score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0), outline):
+                return first
+        return None
+    for kind in ('clean', 'tilt', 'glare', 'torch', 'holo', 'sleeve'):
+        r = random.Random(41)
+        ok = bad = 0
+        spent = time.time()
+        for i, image in pictures:
+            got = look(hard(image, kind, r))
+            ok += got is not None and kept[got]['name'] == kept[i]['name']
+            bad += got is not None and kept[got]['name'] != kept[i]['name']
+        print(f'TEST hard {kind}: accepted right {ok / len(pictures):.0%}, wrong {bad / len(pictures):.1%}, {(time.time() - spent) / len(pictures) * 1000:.0f} ms')
+    r = random.Random(43)
+    empty = [look(table(r) if k % 2 else fingers(r)) for k in range(400)]
+    print(f'TEST no card {len(empty)} frames (tables and fingers): accepted {sum(x is not None for x in empty)}')
     # pictures that are not in the index at all must not look like a card
     nothing = []
     for _ in range(40):
@@ -276,20 +291,6 @@ def main():
             d.rectangle([x, y, x + rng.randrange(20, 160), y + rng.randrange(20, 160)], fill=tuple(rng.randrange(256) for _ in range(3)))
         nothing.append(search(noise.filter(ImageFilter.GaussianBlur(2)), len(kept))[0][1])
     print('TEST not-a-card best score max', round(max(nothing), 3))
-    # no card in front of the camera: how often would one frame be accepted, before and after the outline rule?
-    old_rule = new_rule = 0
-    for _ in range(400):
-        frame = table(rng)
-        for angle in (0, 9, -9):
-            found, outline = follow(frame.rotate(angle, resample=Image.BICUBIC), len(kept))
-            first, score = found[0]
-            if accepts(score, score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0), outline):
-                break
-        first, score = found[0]
-        margin = score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0)
-        old_rule += score >= 0.68 and margin >= 0.05
-        new_rule += accepts(score, margin, outline)
-    print(f'TEST no card 400 frames: accepted before {old_rule}, after {new_rule}')
 
 if __name__ == '__main__':
     main()
