@@ -13,6 +13,8 @@
 #define MAX_CARDS 30000
 #define MAX_PIXELS (480 * 672)
 #define SHORTLIST 200
+#define NONE (-128)
+static char hidden[16 * 22];
 #define BEST 5
 
 static uint8_t image[MAX_PIXELS * 4];          /* RGBA frame from the camera */
@@ -70,7 +72,7 @@ void describe(const uint8_t *px, int w, int h, float x, float y, float cw, float
         }
     float mean = sum / (n ? n : 1), var = sq / (n ? n : 1) - mean * mean;
     float gain = 48.0f / (root(var > 1 ? var : 1));
-    for (int i = 0; i < LUMA; i++) out[i] = lit[i] ? clamp((luma[i] - mean) * gain) : 0;
+    for (int i = 0; i < LUMA; i++) out[i] = lit[i] ? clamp((luma[i] - mean) * gain) : (skipping ? NONE : 0);
 
     float u[CW * CH], v[CW * CH], mu = 0, mv = 0;
     int m = 0;
@@ -98,18 +100,19 @@ int flat_radius = 2;
 int colour_percent = 100;
 
 static void flatten(int8_t *d) {
-    if (flat_radius) {
-        int8_t was[LUMA];
-        for (int i = 0; i < LUMA; i++) was[i] = d[i];
-        for (int y = 0; y < LH; y++)
-            for (int x = 0; x < LW; x++) {
-                int sum = 0, n = 0;
-                for (int j = y - flat_radius; j <= y + flat_radius; j++)
-                    for (int i = x - flat_radius; i <= x + flat_radius; i++)
-                        if (i >= 0 && i < LW && j >= 0 && j < LH) { sum += was[j * LW + i]; n++; }
-                d[y * LW + x] = clamp((was[y * LW + x] - (float)sum / n) * 1.6f);
-            }
-    }
+    int8_t was[LUMA];
+    for (int i = 0; i < LUMA; i++) { was[i] = d[i]; hidden[i] = d[i] == NONE; }
+    for (int y = 0; y < LH; y++)
+        for (int x = 0; x < LW; x++) {
+            int k = y * LW + x;
+            if (hidden[k]) { d[k] = 0; continue; }
+            if (!flat_radius) continue;
+            int sum = 0, n = 0;
+            for (int j = y - flat_radius; j <= y + flat_radius; j++)
+                for (int i = x - flat_radius; i <= x + flat_radius; i++)
+                    if (i >= 0 && i < LW && j >= 0 && j < LH && !hidden[j * LW + i]) { sum += was[j * LW + i]; n++; }
+            d[k] = clamp((was[k] - (float)sum / n) * 1.6f);
+        }
     if (colour_percent != 100)
         for (int i = LUMA; i < DIM; i++) d[i] = (int8_t)(d[i] * colour_percent / 100);
 }
@@ -153,9 +156,11 @@ static float piece(const int8_t *a, const int8_t *b, int gw, int x0, int x1, int
     int n = 0, sa = 0, sb = 0, aa = 0, bb = 0, ab = 0;
     for (int y = y0; y < y1; y++)
         for (int x = x0; x < x1; x++) {
+            if (hidden[y * gw + x]) continue;
             int p = a[y * gw + x], q = b[y * gw + x];
             n++; sa += p; sb += q; aa += p * p; bb += q * q; ab += p * q;
         }
+    if (n < 6) return 0;
     float va = aa - (float)sa * sa / n, vb = bb - (float)sb * sb / n;
     if (va < n * 16.0f || vb < n * 16.0f) return 0;       /* flat or burnt out: tells nothing */
     return (ab - (float)sa * sb / n) / root(va * vb);
