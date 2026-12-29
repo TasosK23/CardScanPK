@@ -124,7 +124,7 @@ def table(rng):
 
 def accepts(score, margin, outline):
     """The same rule as fits() in app.js."""
-    return score >= (0.68 if outline else 0.8) and margin >= (0.05 if score >= 0.82 else 0.08)
+    return score >= (0.72 if outline else 0.84) and margin >= (0.05 if score >= 0.8 else 0.1)
 
 def hard(card, kind, rng):
     """A camera frame with the troubles real scanning has."""
@@ -165,6 +165,7 @@ def hard(card, kind, rng):
             d.line([sx, y - pad, sx + rng.randrange(-60, 61), y + h + pad], fill=rng.randrange(60, 130), width=rng.randrange(8, 30))
         frame = Image.composite(Image.new('RGB', (W, H), 'white'), frame, plastic.filter(ImageFilter.GaussianBlur(1.5)))
     return frame.filter(ImageFilter.GaussianBlur(rng.uniform(0.4, 1.1)))
+
 
 def main():
     listing = json.loads(fetch(API) or b'[]')
@@ -239,28 +240,22 @@ def main():
         sure += accepted and kept[first]['name'] == kept[i]['name']
         bad += accepted and kept[first]['name'] != kept[i]['name']
     print(f'TEST anywhere {count} frames: right name {hit / count:.1%}, accepted right {sure / count:.1%}, accepted wrong {bad / count:.1%}, {spent / count * 1000:.0f} ms')
-    # glare, torch light, holo shine and plastic, with and without leaving burnt-out pixels out
-    mask = ctypes.c_int.in_dll(C, 'mask_glare')
+    # glare, torch light, holo shine and plastic holders
     for kind in ('clean', 'glare', 'torch', 'holo', 'sleeve'):
-        for on in (0, 1):
-            mask.value = on
-            r = random.Random(7)
-            top = three = ok = bad = total = 0
-            for i, image in list(zip(sample, images))[:200]:
-                if not image:
-                    continue
-                found, outline = follow(hard(image, kind, r), len(kept))
-                name = kept[i]['name']
-                first, score = found[0]
-                margin = score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0)
-                total += 1
-                top += kept[first]['name'] == name
-                three += any(kept[j]['name'] == name for j, _ in found[:3])
-                taken = accepts(score, margin, outline)
-                ok += taken and kept[first]['name'] == name
-                bad += taken and kept[first]['name'] != name
-            print(f'TEST hard {kind} mask={on}: accepted right {ok / total:.0%}, wrong {bad / total:.1%}, first {top / total:.0%}, in top three {three / total:.0%}')
-    mask.value = 1
+        r = random.Random(7)
+        three = ok = bad = total = 0
+        for i, image in list(zip(sample, images))[:200]:
+            if not image:
+                continue
+            found, outline = follow(hard(image, kind, r), len(kept))
+            first, score = found[0]
+            margin = score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0)
+            total += 1
+            three += any(kept[j]['name'] == kept[i]['name'] for j, _ in found[:3])
+            taken = accepts(score, margin, outline)
+            ok += taken and kept[first]['name'] == kept[i]['name']
+            bad += taken and kept[first]['name'] != kept[i]['name']
+        print(f'TEST hard {kind}: accepted right {ok / total:.0%}, wrong {bad / total:.1%}, in top three {three / total:.0%}')
     # pictures that are not in the index at all must not look like a card
     nothing = []
     for _ in range(40):

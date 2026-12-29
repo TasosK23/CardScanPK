@@ -90,6 +90,29 @@ void describe(const uint8_t *px, int w, int h, float x, float y, float cw, float
     }
 }
 
+/* A torch or a lamp makes one part of the card brighter than the rest. Comparing each brightness cell
+   with its neighbourhood instead of the whole card removes that. Done to both sides before comparing,
+   so the stored index does not have to be rebuilt. */
+int flat_radius = 2;
+int colour_percent = 100;
+
+static void flatten(int8_t *d) {
+    if (flat_radius) {
+        int8_t was[LUMA];
+        for (int i = 0; i < LUMA; i++) was[i] = d[i];
+        for (int y = 0; y < LH; y++)
+            for (int x = 0; x < LW; x++) {
+                int sum = 0, n = 0;
+                for (int j = y - flat_radius; j <= y + flat_radius; j++)
+                    for (int i = x - flat_radius; i <= x + flat_radius; i++)
+                        if (i >= 0 && i < LW && j >= 0 && j < LH) { sum += was[j * LW + i]; n++; }
+                d[y * LW + x] = clamp((was[y * LW + x] - (float)sum / n) * 1.6f);
+            }
+    }
+    if (colour_percent != 100)
+        for (int i = LUMA; i < DIM; i++) d[i] = (int8_t)(d[i] * colour_percent / 100);
+}
+
 static int dot(const int8_t *a, const int8_t *b) {
     int s = 0;
     for (int i = 0; i < DIM; i++) s += a[i] * b[i];
@@ -105,6 +128,7 @@ int max_cards(void) { return MAX_CARDS; }
 
 void prepare(int n) {
     for (int i = 0; i < n; i++) {
+        flatten(cards + i * DIM);
         float s = (float)dot(cards + i * DIM, cards + i * DIM);
         norms[i] = root(s > 1 ? s : 1);
     }
@@ -131,6 +155,7 @@ void search(int n, int w, int h, float x, float y, float cw, float ch) {
             int k = s * 5 + t;
             float nw = cw * quick_scale[s], nh = ch * quick_scale[s];
             describe(image, w, h, x + (cw - nw) / 2 + cw * quick_shift[t][0], y + (ch - nh) / 2 + ch * quick_shift[t][1], nw, nh, q[k]);
+            flatten(q[k]);
             float v = (float)dot(q[k], q[k]);
             qn[k] = root(v > 1 ? v : 1);
         }
@@ -154,6 +179,7 @@ void search(int n, int w, int h, float x, float y, float cw, float ch) {
             for (int b = -3; b <= 3; b++) {
                 float scale = 0.86f + 0.04f * s, nw = cw * scale, nh = ch * scale;
                 describe(image, w, h, x + (cw - nw) / 2 + cw * 0.022f * a, y + (ch - nh) / 2 + ch * 0.022f * b, nw, nh, f);
+                flatten(f);
                 float v2 = (float)dot(f, f), fn = root(v2 > 1 ? v2 : 1);
                 for (int i = 0; i < SHORTLIST && short_idx[i] >= 0; i++) {
                     float v = dot(f, cards + short_idx[i] * DIM) / (fn * norms[short_idx[i]]);

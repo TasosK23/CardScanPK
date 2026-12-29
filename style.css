@@ -184,3 +184,10 @@ a.box.row{margin:10px 0}
 .row:has(>label.grow){margin-bottom:10px}
 #list>.dim,.box+.dim{margin:8px 2px}
 .scanbar label{text-transform:none;letter-spacing:0;font-size:14px}
+
+/* "tap your card" choices over the camera */
+.guess{position:absolute;left:14px;right:14px;bottom:78px;background:#141a28f2;border:1px solid var(--line);border-radius:18px;padding:8px 10px 10px}
+.guess .sub{margin:0 0 6px}
+.guess .options{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.guess button{display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px;font-size:11px;line-height:1.25;border-radius:12px;min-width:0}
+.guess img{width:100%;max-width:72px;aspect-ratio:63/88;border-radius:5px;background:var(--card)}

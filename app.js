@@ -381,13 +381,12 @@ function databaseNotice(added) {
 }
 
 // Picture matching runs in a worker; scanned cards wait here until you add them.
-// A card counts when its outline is seen and it matches the same picture FRAMES times in a row without
-// jumping around. Without an outline the match has to be far stronger (`blind`).
+// A card counts when its outline is seen and it matches the same picture `frames` times within the last
+// `window` pictures (glare flickers, so they need not be in a row). Without an outline the match has to be far stronger (`blind`).
 // A weaker match must also be clearly ahead of the next card (`clear`); a `strong` one needs less of a lead.
-const SURE = { score: 0.68, blind: 0.8, strong: 0.82, margin: 0.05, clear: 0.08, empty: 0.5, frames: 3 };
+const SURE = { score: 0.72, blind: 0.84, strong: 0.8, margin: 0.05, clear: 0.1, empty: 0.58, frames: 3, window: 6, maybe: 0.62 };
 const fits = ({ found, outline }) => !!found[0] && found[0].score >= (outline ? SURE.score : SURE.blind) 
   && margin(found) >= (found[0].score >= SURE.strong ? SURE.margin : SURE.clear);
-const near = (a, b) => !!a && !!b && [0, 1, 2, 3].every(i => Math.abs(a[i] - b[i]) < a[2] * 0.15);
 let matcher = null, waiting = null, jobs = 0, scanned = [];
 
 function getMatcher(status) {
@@ -513,6 +512,7 @@ async function scan(alive) {
       <label class="tool">Photo<input type="file" id="photo" accept="image/*"></label></div>
     <div class="stage"><div class="finder"><video id="video" playsinline muted></video><div class="outline"></div></div>
       <div class="status" id="status" aria-live="polite">Starting camera…</div>
+      <div class="guess" id="guess" hidden></div>
       <div class="strip" id="strip"></div>
       <div class="sheet" id="sheet" hidden></div></div>`;
   const $ = id => view.querySelector('#' + id);
@@ -521,7 +521,7 @@ async function scan(alive) {
   let ready = null;
 
   const close = () => { current = null; sheet.hidden = true; sheet.onclick = null; drawStrip(); resume(); };
-  const open = html => { scanRun++; sheet.hidden = false; sheet.onclick = null; sheet.innerHTML = html; };
+  const open = html => { scanRun++; $('guess').hidden = true; sheet.hidden = false; sheet.onclick = null; sheet.innerHTML = html; };
   const resume = () => { if (alive() && ready && sheet.hidden) loop(ready); };
 
   function drawStrip() {
@@ -645,7 +645,24 @@ async function scan(alive) {
   }
   async function loop(worker) {
     const mine = ++scanRun;
-    let previous = '', before = null, streak = 0, away = 0, misses = 0;
+    let recent = [], away = 0, misses = 0, shown = '';
+    const guess = view.querySelector('#guess');
+    const offer = list => {
+      const key = list.map(f => f.id).join();
+      if (key === shown) return;
+      shown = key;
+      guess.hidden = !list.length;
+      guess.innerHTML = !list.length ? '' : `<div class="sub">Not sure. Tap your card</div><div class="options">${list.map(f => `<button type="button" data-id="${esc(f.id)}">
+        ${f.image ? `<img alt="" src="${esc(picture(f.image))}/low.webp">` : ''}<span>${esc(f.name)} #${esc(f.number)}</span></button>`).join('')}</div>`;
+      guess.onclick = ev => {
+        const b = ev.target.closest('button');
+        const pick = b && list.find(f => f.id === b.dataset.id);
+        if (!pick) return;
+        recent = []; offer([]);
+        take([{ ...pick, score: 1 }]);
+      };
+    };
+    offer([]);
     while (alive() && mine === scanRun) {
       if (video.videoWidth) {
         const seen = await ask(worker, video, video.videoWidth, video.videoHeight);
@@ -653,13 +670,25 @@ async function scan(alive) {
         const { found, box } = seen, top = found[0];
         follow(seen.outline && top?.score >= SURE.score - 0.06 ? box : null);
         const sure = fits(seen);
-        streak = sure ? (top.id === previous && near(before, box) ? streak + 1 : 1) : 0;
-        before = box;
+        recent = [...recent, { sure: sure ? top.id : '', maybe: top?.score >= SURE.maybe ? found.slice(0, 3) : [] }].slice(-8);
         // the same card counts again only after it has left the picture
         if (!top || top.score < SURE.empty) { if (++away > 3) lastSeen = ''; } else away = 0;
-        if (streak >= SURE.frames && top.id !== lastSeen) { take(found); misses = 0; }
-        else if (!sure && ++misses === 25) status('Hold the card upright, fully in view, without glare.');
-        previous = sure ? top.id : '';
+        const agreed = sure && recent.slice(-SURE.window).filter(f => f.sure === top.id).length >= SURE.frames;
+        if (agreed && top.id !== lastSeen) { recent = []; misses = 0; offer([]); take(found); }
+        else {
+          // Glare, a torch or plastic can keep the match short of certain: let the person choose instead.
+          if (sure) misses = 0; else misses++;
+          const seenOften = new Map();
+          recent.forEach(f => f.maybe.forEach(card => {
+            const x = seenOften.get(card.id) || { card, times: 0, total: 0 };
+            x.times++; x.total += card.score;
+            seenOften.set(card.id, x);
+          }));
+          const likely = [...seenOften.values()].filter(x => x.times >= 4 && x.card.id !== lastSeen)
+            .sort((a, b) => b.total - a.total).slice(0, 3).map(x => x.card);
+          if (likely.length && misses >= 8) offer(likely);
+          else if (sure || !likely.length) offer([]);
+        }
       }
       await new Promise(ok => setTimeout(ok, 90));
     }
