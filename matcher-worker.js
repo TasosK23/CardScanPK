@@ -66,6 +66,8 @@ onmessage = async ({ data }) => {
   if (guide) places.push(guide);
   // A card in a sleeve or plastic holder: the outline found is the plastic, the card sits a little inside it.
   if (count) { const [x, y, bw, bh] = places[0]; places.push([x + bw * 0.08, y + bh * 0.08, bw * 0.84, bh * 0.84]); }
+  // is there really a card in view? (four unbroken sides, unlike fingers or a table)
+  const solid = Math.max(0, ...places.slice(0, count).map(p => c.solid(width, height, ...p)));
   let found = [], box = count ? places[0] : null, outline = false;
   for (const [n, place] of places.entries()) {
     c.search(cards.length, width, height, ...place);
@@ -75,5 +77,5 @@ onmessage = async ({ data }) => {
     if (here[0] && (!found[0] || here[0].score > found[0].score)) { found = here; box = place; outline = n < count || n === count + (guide ? 1 : 0); }
     if (found[0] && found[0].score >= 0.8) break; // clearly recognised, no need to try the rest
   }
-  postMessage({ job, found, box, outline });
+  postMessage({ job, found, box, outline, solid });
 };

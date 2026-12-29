@@ -384,8 +384,8 @@ function databaseNotice(added) {
 // A card counts when its outline is seen and it matches the same picture `frames` times within the last
 // `window` pictures (glare flickers, so they need not be in a row). Without an outline the match has to be far stronger (`blind`).
 // A weaker match must also be clearly ahead of the next card (`clear`); a `strong` one needs less of a lead.
-const SURE = { score: 0.72, blind: 0.84, strong: 0.8, margin: 0.05, clear: 0.1, empty: 0.58, frames: 3, window: 6, maybe: 0.62 };
-const fits = ({ found, outline }) => !!found[0] && found[0].score >= (outline ? SURE.score : SURE.blind) 
+const SURE = { score: 0.72, blind: 0.84, strong: 0.8, margin: 0.05, clear: 0.1, empty: 0.58, frames: 3, window: 6, maybe: 0.62, solid: 0.65, edged: 0.5 };
+const fits = ({ found, outline, solid }) => !!found[0] && found[0].score >= (outline && solid >= SURE.edged ? SURE.score : SURE.blind) 
   && margin(found) >= (found[0].score >= SURE.strong ? SURE.margin : SURE.clear);
 let matcher = null, waiting = null, jobs = 0, scanned = [];
 
@@ -420,14 +420,14 @@ async function ask(worker, source, width, height, tilt = 0) {
   const job = ++jobs;
   const answer = new Promise(done => { waiting = { job, done }; });
   worker.postMessage({ job, pixels, width: canvas.width, height: canvas.height, guide }, [pixels.buffer]);
-  const { found, box, outline } = await answer;
-  if (!box) return { found, box: null, outline: false };
+  const { found, box, outline, solid } = await answer;
+  if (!box) return { found, box: null, outline: false, solid: 0 };
   // turn the outline's middle back, then give it as fractions of the source picture
   const [x, y, w, h] = box, turn = -tilt * Math.PI / 180;
   const dx = x + w / 2 - canvas.width / 2, dy = y + h / 2 - canvas.height / 2;
   const left = canvas.width / 2 + dx * Math.cos(turn) - dy * Math.sin(turn) - w / 2;
   const top = canvas.height / 2 + dx * Math.sin(turn) + dy * Math.cos(turn) - h / 2;
-  return { found, outline, box: [left / canvas.width, top / canvas.height, w / canvas.width, h / canvas.height] };
+  return { found, outline, solid, box: [left / canvas.width, top / canvas.height, w / canvas.width, h / canvas.height] };
 }
 // Tried in turn while unsure; the one that works is kept.
 const TILTS = [0, 9, -9];
@@ -656,31 +656,23 @@ async function scan(alive) {
   }
   async function loop(worker) {
     const mine = ++scanRun;
-    let recent = [], away = 0, misses = 0, closest = [], opened = false, tilt = 0;
-    // Nothing is shown on its own: guesses appear only if the person asks for them.
+    let recent = [], away = 0, misses = 0, shown = '', tilt = 0;
+    // Closest matches, offered only while there really is a card in view.
     const guess = view.querySelector('#guess');
     const offer = list => {
-      if (opened && list.length) return;           // keep the open choices still while picking
-      opened = false;
-      closest = list;
+      const key = list.map(f => f.id).join();
+      if (key === shown) return;
+      shown = key;
       guess.hidden = !list.length;
-      guess.className = 'guess ask';
-      guess.innerHTML = list.length ? '<button type="button" data-act="show">Card not recognised? Show closest</button>' : '';
-    };
-    guess.onclick = ev => {
-      const b = ev.target.closest('button');
-      if (!b) return;
-      if (b.dataset.act === 'show') {
-        opened = true;
-        guess.className = 'guess';
-        guess.innerHTML = `<div class="sub">Tap your card</div><div class="options">${closest.map(f => `<button type="button" data-id="${esc(f.id)}">
-          ${f.image ? `<img alt="" src="${esc(picture(f.image))}/low.webp">` : ''}<span>${esc(f.name)} #${esc(f.number)}</span></button>`).join('')}</div>
-          <button type="button" data-act="none">None of these</button>`;
-        return;
-      }
-      const pick = closest.find(f => f.id === b.dataset.id);
-      recent = []; misses = 0; offer([]);
-      if (pick) take([{ ...pick, score: 1 }]);
+      guess.innerHTML = !list.length ? '' : `<div class="sub">Not sure. Tap your card</div><div class="options">${list.map(f => `<button type="button" data-id="${esc(f.id)}">
+        ${f.image ? `<img alt="" src="${esc(picture(f.image))}/low.webp">` : ''}<span>${esc(f.name)} #${esc(f.number)}</span></button>`).join('')}</div>`;
+      guess.onclick = ev => {
+        const b = ev.target.closest('button');
+        const pick = b && list.find(f => f.id === b.dataset.id);
+        if (!pick) return;
+        recent = []; misses = 0; offer([]);
+        take([{ ...pick, score: 1 }]);
+      };
     };
     offer([]);
     while (alive() && mine === scanRun) {
@@ -691,7 +683,8 @@ async function scan(alive) {
         follow(seen.outline && top?.score >= SURE.score - 0.06 ? box : null);
         const sure = fits(seen);
         if (!sure) tilt = (tilt + 1) % TILTS.length;
-        recent = [...recent, { sure: sure ? top.id : '', maybe: top?.score >= SURE.maybe ? found.slice(0, 3) : [] }].slice(-8);
+        recent = [...recent, { sure: sure ? top.id : '', card: seen.solid >= SURE.solid,
+          maybe: top?.score >= SURE.maybe ? found.slice(0, 3) : [] }].slice(-8);
         // the same card counts again only after it has left the picture
         if (!top || top.score < SURE.empty) { if (++away > 3) lastSeen = ''; } else away = 0;
         const agreed = sure && recent.slice(-SURE.window).filter(f => f.sure === top.id).length >= SURE.frames;
@@ -705,10 +698,12 @@ async function scan(alive) {
             x.times++; x.total += card.score;
             seenOften.set(card.id, x);
           }));
-          const likely = [...seenOften.values()].filter(x => x.times >= 4 && x.card.id !== lastSeen)
+          const likely = [...seenOften.values()].filter(x => x.times >= 3 && x.card.id !== lastSeen)
             .sort((a, b) => b.total - a.total).slice(0, 3).map(x => x.card);
-          if (likely.length && misses >= 12) offer(likely);
-          else if (sure || !likely.length) offer([]);
+          // while unsure the picture is turned every frame, so an upright card shows its edges in one of three
+          const card = recent.slice(-4).some(f => f.card);                  // gone when the card leaves
+          if (card && likely.length && misses >= 8) offer(likely);
+          else if (sure || !card) offer([]);
         }
       }
       await new Promise(ok => setTimeout(ok, 90));

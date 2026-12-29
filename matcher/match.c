@@ -275,3 +275,28 @@ int locate(int w, int h) {
     while (count < FOUND && boxes[count * 5 + 4] > 6) count++;
     return count;
 }
+
+/* Is there really a card there? A card has four straight, unbroken sides; fingers and tables do not.
+   Returns the share of points along the weakest side that sit on a sharp edge, 0 to 1.
+   Uses the frame last given to locate(). */
+float solid(int w, int h, float x, float y, float cw, float ch) {
+    float weakest = 1;
+    for (int side = 0; side < 4; side++) {
+        int upright = side < 2, hits = 0;
+        for (int i = 0; i < 24; i++) {
+            float along = 0.1f + 0.8f * i / 23;
+            int px = (int)(upright ? x + (side ? cw : 0) : x + cw * along);
+            int py = (int)(upright ? y + ch * along : y + (side == 3 ? ch : 0));
+            for (int d = -4; d <= 4; d++) {
+                int qx = upright ? px + d : px, qy = upright ? py : py + d;
+                if (qx < 1 || qy < 1 || qx >= w - 1 || qy >= h - 1) continue;
+                const uint8_t *a = image + (qy * w + qx - (upright ? 1 : w)) * 4;
+                const uint8_t *b = image + (qy * w + qx + (upright ? 1 : w)) * 4;
+                float step = fabsf_(0.299f * (a[0] - b[0]) + 0.587f * (a[1] - b[1]) + 0.114f * (a[2] - b[2]));
+                if (step > 14) { hits++; break; }
+            }
+        }
+        if (hits / 24.0f < weakest) weakest = hits / 24.0f;
+    }
+    return weakest;
+}

@@ -13,6 +13,8 @@ F = ctypes.c_float
 C.describe.argtypes = [ctypes.c_char_p, ctypes.c_int, ctypes.c_int, F, F, F, F, ctypes.c_void_p]
 C.search.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, F, F, F, F]
 C.box_buffer.restype = ctypes.POINTER(F)
+C.solid.argtypes = [ctypes.c_int, ctypes.c_int, F, F, F, F]
+C.solid.restype = F
 for name in ('image_buffer', 'card_buffer'):
     getattr(C, name).restype = ctypes.c_void_p
 C.index_buffer.restype = ctypes.POINTER(ctypes.c_int)
@@ -96,12 +98,13 @@ def follow(image, n):
     if count:
         x, y, bw, bh = places[0]
         places.append([x + bw * .08, y + bh * .08, bw * .84, bh * .84])
+    solid = max((C.solid(w, h, *p) for p in places[:count]), default=0)
     best, outline = [(-1, -2.0)], False
     for k, place in enumerate(places):
         C.search(n, w, h, *place)
         found = [(C.index_buffer()[i], C.score_buffer()[i]) for i in range(5)]
         if found[0][1] > best[0][1]:
-            best, outline = found, k != count
+            best, outline = found, k != count and solid >= 0.5
         if best[0][1] >= 0.8:
             break
     return best, outline

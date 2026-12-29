@@ -1,6 +1,6 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.29.16';
-const WHATS_NEW = 'Fixed a scanning bug, better with tilted cards, and a warning when another set has the same art.';
+const APP_VERSION = '2026.12.29.17';
+const WHATS_NEW = 'Closest matches appear only when a card is really in view.';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {
