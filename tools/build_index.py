@@ -92,12 +92,16 @@ def follow(image, n):
     places = [[C.box_buffer()[i * 5 + j] for j in range(4)] for i in range(C.locate(w, h))]
     gh = min(h, w * 88 / 63)
     places.append([(w - gh * 63 / 88 * .84) / 2, (h - gh * .84) / 2, gh * 63 / 88 * .84, gh * .84])
+    count = len(places) - 1
+    if count:
+        x, y, bw, bh = places[0]
+        places.append([x + bw * .08, y + bh * .08, bw * .84, bh * .84])
     best, outline = [(-1, -2.0)], False
     for k, place in enumerate(places):
         C.search(n, w, h, *place)
         found = [(C.index_buffer()[i], C.score_buffer()[i]) for i in range(5)]
         if found[0][1] > best[0][1]:
-            best, outline = found, k < len(places) - 1
+            best, outline = found, k != count
         if best[0][1] >= 0.8:
             break
     return best, outline
@@ -121,6 +125,46 @@ def table(rng):
 def accepts(score, margin, outline):
     """The same rule as fits() in app.js."""
     return score >= (0.68 if outline else 0.8) and margin >= (0.05 if score >= 0.82 else 0.08)
+
+def hard(card, kind, rng):
+    """A camera frame with the troubles real scanning has."""
+    W, H = 410, 730
+    base = tuple(rng.randrange(30, 190) for _ in range(3))
+    frame = Image.new('RGB', (W, H), base)
+    w = int(W * rng.uniform(0.55, 0.8))
+    h = int(w * 88 / 63)
+    small = card.resize((w, h), Image.BICUBIC)
+    if kind == 'holo':      # rainbow shine sweeping over the card
+        rainbow = Image.new('RGB', (w, h))
+        d = ImageDraw.Draw(rainbow)
+        colours = [(255, 80, 80), (255, 220, 60), (80, 255, 120), (60, 200, 255), (190, 90, 255)]
+        start = rng.randrange(5)
+        for i in range(-12, 24):
+            x = i * w // 12
+            d.polygon([(x, 0), (x + w // 12 + 1, 0), (x - h // 3 + w // 12 + 1, h), (x - h // 3, h)], fill=colours[(i + start) % 5])
+        small = Image.blend(small, rainbow.filter(ImageFilter.GaussianBlur(8)), rng.uniform(0.2, 0.38))
+    x, y = (W - w) // 2 + rng.randrange(-20, 21), (H - h) // 2 + rng.randrange(-40, 41)
+    frame.paste(small, (x, y))
+    def spot(cx, cy, rx, ry, strength, soft):
+        mask = Image.new('L', (W, H), 0)
+        ImageDraw.Draw(mask).ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=strength)
+        return Image.composite(Image.new('RGB', (W, H), 'white'), frame, mask.filter(ImageFilter.GaussianBlur(soft)))
+    if kind == 'glare':
+        frame = spot(x + rng.randrange(w), y + rng.randrange(h), rng.randrange(35, 75), rng.randrange(45, 100), 255, 12)
+    if kind == 'torch':     # bright middle, dark surroundings
+        frame = ImageEnhance.Brightness(frame).enhance(0.75)
+        frame = spot(x + w // 2 + rng.randrange(-30, 31), y + h // 2 + rng.randrange(-40, 41), 150, 180, 130, 60)
+        frame = spot(x + w // 2 + rng.randrange(-30, 31), y + h // 2 + rng.randrange(-40, 41), 40, 50, 255, 15)
+    if kind == 'sleeve':    # plastic holder around the card, with reflections across it
+        pad = int(w * rng.uniform(0.05, 0.11))
+        plastic = Image.new('L', (W, H), 0)
+        d = ImageDraw.Draw(plastic)
+        d.rectangle([x - pad, y - pad, x + w + pad, y + h + pad], outline=200, width=3)
+        for _ in range(3):
+            sx = x + rng.randrange(-pad, w)
+            d.line([sx, y - pad, sx + rng.randrange(-60, 61), y + h + pad], fill=rng.randrange(60, 130), width=rng.randrange(8, 30))
+        frame = Image.composite(Image.new('RGB', (W, H), 'white'), frame, plastic.filter(ImageFilter.GaussianBlur(1.5)))
+    return frame.filter(ImageFilter.GaussianBlur(rng.uniform(0.4, 1.1)))
 
 def main():
     listing = json.loads(fetch(API) or b'[]')
@@ -195,6 +239,28 @@ def main():
         sure += accepted and kept[first]['name'] == kept[i]['name']
         bad += accepted and kept[first]['name'] != kept[i]['name']
     print(f'TEST anywhere {count} frames: right name {hit / count:.1%}, accepted right {sure / count:.1%}, accepted wrong {bad / count:.1%}, {spent / count * 1000:.0f} ms')
+    # glare, torch light, holo shine and plastic, with and without leaving burnt-out pixels out
+    mask = ctypes.c_int.in_dll(C, 'mask_glare')
+    for kind in ('clean', 'glare', 'torch', 'holo', 'sleeve'):
+        for on in (0, 1):
+            mask.value = on
+            r = random.Random(7)
+            top = three = ok = bad = total = 0
+            for i, image in list(zip(sample, images))[:200]:
+                if not image:
+                    continue
+                found, outline = follow(hard(image, kind, r), len(kept))
+                name = kept[i]['name']
+                first, score = found[0]
+                margin = score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0)
+                total += 1
+                top += kept[first]['name'] == name
+                three += any(kept[j]['name'] == name for j, _ in found[:3])
+                taken = accepts(score, margin, outline)
+                ok += taken and kept[first]['name'] == name
+                bad += taken and kept[first]['name'] != name
+            print(f'TEST hard {kind} mask={on}: accepted right {ok / total:.0%}, wrong {bad / total:.1%}, first {top / total:.0%}, in top three {three / total:.0%}')
+    mask.value = 1
     # pictures that are not in the index at all must not look like a card
     nothing = []
     for _ in range(40):

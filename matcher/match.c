@@ -21,17 +21,23 @@ static float norms[MAX_CARDS];
 static int out_index[BEST];
 static float out_score[BEST];
 
+/* Glare: in camera frames, pixels burnt out to white carry no picture, so they are left out. */
+int mask_glare = 1;
+static int skipping;                           /* on only while looking at a camera frame */
+#define BLOWN 248
+
 static float root(float x) { return __builtin_sqrtf(x); }
 
 static int8_t clamp(float v) {
     return (int8_t)(v > 127 ? 127 : v < -127 ? -127 : v);
 }
 
-/* Average colour of one grid cell. Parts outside the image use the nearest edge pixel. */
-static void cell(const uint8_t *px, int w, int h, float x0, float y0, float x1, float y1, float rgb[3]) {
+/* Average colour of one grid cell. Parts outside the image use the nearest edge pixel.
+   Returns 0 if glare covers the whole cell. */
+static int cell(const uint8_t *px, int w, int h, float x0, float y0, float x1, float y1, float rgb[3]) {
     /* at most 4x4 samples per cell keeps this fast and is enough to average noise away */
     float sx = (x1 - x0) / 4, sy = (y1 - y0) / 4;
-    int r = 0, g = 0, b = 0;
+    int r = 0, g = 0, b = 0, n = 0;
     for (int j = 0; j < 4; j++) {
         int y = (int)(y0 + (j + 0.5f) * sy);
         y = y < 0 ? 0 : y >= h ? h - 1 : y;
@@ -39,41 +45,48 @@ static void cell(const uint8_t *px, int w, int h, float x0, float y0, float x1, 
             int x = (int)(x0 + (i + 0.5f) * sx);
             x = x < 0 ? 0 : x >= w ? w - 1 : x;
             const uint8_t *p = px + (y * w + x) * 4;
-            r += p[0]; g += p[1]; b += p[2];
+            if (skipping && p[0] >= BLOWN && p[1] >= BLOWN && p[2] >= BLOWN) continue;
+            r += p[0]; g += p[1]; b += p[2]; n++;
         }
     }
-    rgb[0] = r / 16.0f; rgb[1] = g / 16.0f; rgb[2] = b / 16.0f;
+    float d = n ? n : 1;
+    rgb[0] = r / d; rgb[1] = g / d; rgb[2] = b / d;
+    return n;
 }
 
 /* Turns the card inside rectangle (x,y,cw,ch) into DIM numbers that ignore overall light level. */
 void describe(const uint8_t *px, int w, int h, float x, float y, float cw, float ch, int8_t *out) {
     float luma[LUMA], sum = 0, sq = 0, rgb[3];
+    char lit[LUMA], tint[CW * CH];             /* cells that still show the picture */
+    int n = 0;
     for (int j = 0; j < LH; j++)
         for (int i = 0; i < LW; i++) {
-            cell(px, w, h, x + cw * i / LW, y + ch * j / LH, x + cw * (i + 1) / LW, y + ch * (j + 1) / LH, rgb);
+            int k = j * LW + i;
+            lit[k] = cell(px, w, h, x + cw * i / LW, y + ch * j / LH, x + cw * (i + 1) / LW, y + ch * (j + 1) / LH, rgb) > 0;
             float v = 0.299f * rgb[0] + 0.587f * rgb[1] + 0.114f * rgb[2];
-            luma[j * LW + i] = v;
-            sum += v; sq += v * v;
+            luma[k] = v;
+            if (lit[k]) { sum += v; sq += v * v; n++; }
         }
-    float mean = sum / LUMA, var = sq / LUMA - mean * mean;
+    float mean = sum / (n ? n : 1), var = sq / (n ? n : 1) - mean * mean;
     float gain = 48.0f / (root(var > 1 ? var : 1));
-    for (int i = 0; i < LUMA; i++) out[i] = clamp((luma[i] - mean) * gain);
+    for (int i = 0; i < LUMA; i++) out[i] = lit[i] ? clamp((luma[i] - mean) * gain) : 0;
 
     float u[CW * CH], v[CW * CH], mu = 0, mv = 0;
+    int m = 0;
     for (int j = 0; j < CH; j++)
         for (int i = 0; i < CW; i++) {
-            cell(px, w, h, x + cw * i / CW, y + ch * j / CH, x + cw * (i + 1) / CW, y + ch * (j + 1) / CH, rgb);
-            float total = rgb[0] + rgb[1] + rgb[2] + 30;
             int k = j * CW + i;
+            tint[k] = cell(px, w, h, x + cw * i / CW, y + ch * j / CH, x + cw * (i + 1) / CW, y + ch * (j + 1) / CH, rgb) > 0;
+            float total = rgb[0] + rgb[1] + rgb[2] + 30;
             u[k] = (rgb[0] - rgb[1]) / total;     /* ratios cancel brightness */
             v[k] = (rgb[2] - rgb[1]) / total;
-            mu += u[k]; mv += v[k];
+            if (tint[k]) { mu += u[k]; mv += v[k]; m++; }
         }
-    mu /= CW * CH; mv /= CW * CH;
+    mu /= m ? m : 1; mv /= m ? m : 1;
     /* half of the average tint is removed, so warm indoor light matters less */
     for (int k = 0; k < CW * CH; k++) {
-        out[LUMA + k] = clamp((u[k] - mu * 0.5f) * 220);
-        out[LUMA + CW * CH + k] = clamp((v[k] - mv * 0.5f) * 220);
+        out[LUMA + k] = tint[k] ? clamp((u[k] - mu * 0.5f) * 220) : 0;
+        out[LUMA + CW * CH + k] = tint[k] ? clamp((v[k] - mv * 0.5f) * 220) : 0;
     }
 }
 
@@ -108,6 +121,7 @@ static void keep(int *idx, float *score, int k, int i, float s) {
 /* The card should be at (x,y,cw,ch); it is rarely exact, so nearby sizes and positions are tried too.
    First a quick pass over every card, then a careful pass over the best SHORTLIST. */
 void search(int n, int w, int h, float x, float y, float cw, float ch) {
+    skipping = mask_glare;
     static const float quick_scale[3] = {0.90f, 1.0f, 1.09f};
     static const float quick_shift[5][2] = {{0, 0}, {-0.04f, 0}, {0.04f, 0}, {0, -0.04f}, {0, 0.04f}};
     static int8_t q[15][DIM];
@@ -147,6 +161,7 @@ void search(int n, int w, int h, float x, float y, float cw, float ch) {
                 }
             }
 
+    skipping = 0;
     for (int i = 0; i < BEST; i++) { out_index[i] = -1; out_score[i] = -2; }
     for (int i = 0; i < SHORTLIST && short_idx[i] >= 0; i++) keep(out_index, out_score, BEST, short_idx[i], fine[i]);
 }

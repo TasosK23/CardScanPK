@@ -64,13 +64,15 @@ onmessage = async ({ data }) => {
   const places = [];
   for (let i = 0; i < count; i++) places.push(boxes.slice(i * 5, i * 5 + 4));
   if (guide) places.push(guide);
+  // A card in a sleeve or plastic holder: the outline found is the plastic, the card sits a little inside it.
+  if (count) { const [x, y, bw, bh] = places[0]; places.push([x + bw * 0.08, y + bh * 0.08, bw * 0.84, bh * 0.84]); }
   let found = [], box = count ? places[0] : null, outline = false;
   for (const [n, place] of places.entries()) {
     c.search(cards.length, width, height, ...place);
     const index = new Int32Array(c.memory.buffer, c.index_buffer(), 5);
     const score = new Float32Array(c.memory.buffer, c.score_buffer(), 5);
     const here = [...index].map((i, k) => i < 0 ? null : { id: cards[i][0], name: cards[i][1], number: cards[i][2], image: cards[i][3], score: score[k] }).filter(Boolean);
-    if (here[0] && (!found[0] || here[0].score > found[0].score)) { found = here; box = place; outline = n < count; }
+    if (here[0] && (!found[0] || here[0].score > found[0].score)) { found = here; box = place; outline = n < count || n === count + (guide ? 1 : 0); }
     if (found[0] && found[0].score >= 0.8) break; // clearly recognised, no need to try the rest
   }
   postMessage({ job, found, box, outline });
