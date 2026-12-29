@@ -1,6 +1,6 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.29.31';
-const WHATS_NEW = 'Scanning is quicker. If the picture is not clear, the scanner now reads the card number.';
+const APP_VERSION = '2026.12.29.32';
+const WHATS_NEW = 'Reverse holo cards are recognised better.';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {
