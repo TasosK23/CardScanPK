@@ -118,7 +118,7 @@ def follow(image, n, turn=0):
         found = [(C.index_buffer()[i], C.score_buffer()[i]) for i in range(5)]
         if found[0][1] > best[0][1]:
             best, outline = found, k != count and solid >= 0.5
-        if best[0][1] >= 0.8:
+        if best[0][1] >= 0.78:
             break
     return best, outline
 
@@ -314,6 +314,19 @@ def main():
         ok = sum(g is not None and kept[g]['name'].replace('Basic ', '') == kept[i]['name'].replace('Basic ', '') for i, g in got)
         bad = sum(g is not None and kept[g]['name'].replace('Basic ', '') != kept[i]['name'].replace('Basic ', '') for i, g in got)
         print(f'TEST energy {kind}: right type {ok / len(got):.0%}, wrong type {bad / len(got):.1%}')
+    # one look is enough for a clear match: how often would that happen with no card?
+    r = random.Random(43)
+    instant = 0
+    for k in range(400):
+        frame = table(r) if k % 2 else fingers(r)
+        for turn in range(7):
+            found, outline = follow(frame, len(kept), turn)
+            first, score = found[0]
+            margin = score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0)
+            if outline and score >= 0.76 and margin >= 0.05:
+                instant += 1
+                break
+    print(f'TEST no card: accepted on a single look {instant} of 400')
     r = random.Random(43)
     empty = [look(table(r) if k % 2 else fingers(r)) for k in range(400)]
     print(f'TEST no card {len(empty)} frames (tables and fingers): accepted {sum(x is not None for x in empty)}')

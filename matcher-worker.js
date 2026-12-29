@@ -55,7 +55,7 @@ const ready = start().then(() => postMessage({ ready: cards.length }), err => po
 onmessage = async ({ data }) => {
   await ready;
   if (!cards) return;
-  if (data.refresh) { await update().catch(() => {}); return; }
+  if (data.refresh) { await update().catch(() => {}); postMessage({ refreshed: true }); return; }
   const { pixels, job, turn = 0 } = data;
   const wide = data.width, high = data.height;
   new Uint8Array(c.memory.buffer, c.raw_buffer(), pixels.length).set(pixels);
@@ -84,7 +84,7 @@ onmessage = async ({ data }) => {
     const score = new Float32Array(c.memory.buffer, c.score_buffer(), 5);
     const here = [...index].map((i, k) => i < 0 ? null : { id: cards[i][0], name: cards[i][1], number: cards[i][2], image: cards[i][3], score: score[k] }).filter(Boolean);
     if (here[0] && (!found[0] || here[0].score > found[0].score)) { found = here; box = place; outline = n < count || n === count + (guide ? 1 : 0); }
-    if (found[0] && found[0].score >= 0.8) break; // clearly recognised, no need to try the rest
+    if (found[0] && found[0].score >= 0.78) break; // clearly recognised, no need to try the rest
   }
   if (box) {                                   // back to where it is in the camera's picture
     const angle = (quarter * 90 + fine) * Math.PI / 180;

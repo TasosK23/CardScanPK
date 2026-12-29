@@ -1,6 +1,6 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.29.20';
-const WHATS_NEW = 'Cards can be scanned at any angle, and the current energy cards are now recognised.';
+const APP_VERSION = '2026.12.29.22';
+const WHATS_NEW = 'Faster scanning at any angle, energy cards, a picture view of your collection and matching pop-ups.';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {

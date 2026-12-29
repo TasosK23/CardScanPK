@@ -132,8 +132,45 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.style.display = 'none', 2000);
 }
+// The app's own pop-up, instead of the browser's plain one. Resolves to the value of the button pressed,
+// or null if it was dismissed.
+function popup(title, text, buttons) {
+  return new Promise(done => {
+    const box = document.createElement('div');
+    box.className = 'modal ask';
+    box.innerHTML = `<div class="mbox" role="alertdialog" aria-modal="true" aria-label="${esc(title)}"><h2>${esc(title)}</h2><p>${esc(text)}</p>
+      ${buttons.map(([value, label, kind]) => `<button type="button" class="${kind || ''}" data-v="${esc(value)}">${esc(label)}</button>`).join('')}
+      <button type="button" data-v="">Cancel</button></div>`;
+    const close = value => { box.remove(); removeEventListener('hashchange', leave); done(value || null); };
+    const leave = () => close(null);
+    box.onclick = ev => { const b = ev.target.closest('button'); if (b) close(b.dataset.v); else if (ev.target === box) close(null); };
+    addEventListener('hashchange', leave);
+    document.body.appendChild(box);
+  });
+}
+// Takes one copy, or all copies, of a saved card out of the collection. True if something was removed.
+async function removeEntry(e) {
+  const answer = await popup('Delete card?', `${e.name} #${e.number} · ${e.finish} · ${e.condition}`,
+    e.qty > 1 ? [['one', 'Delete 1 copy', 'danger'], ['all', `Delete all ${e.qty} copies`, 'danger']] : [['all', 'Delete', 'danger']]);
+  if (!answer) return false;
+  if (answer === 'one') e.qty--; else state.cards = state.cards.filter(x => x !== e);
+  save();
+  return true;
+}
+// The clean picture of a saved card. Cards the database has no picture for borrow TCGplayer's product photo.
+function shot(e) {
+  if (e.image) return e.image;
+  const start = cardKey(e.name, e.number, ''), end = '|' + plain(e.set);
+  const key = Object.keys(extras?.base || {}).find(k => k.startsWith(start) && k.endsWith(end));
+  return key ? `https://tcgplayer-cdn.tcgplayer.com/product/${extras.base[key][0].id}_in_1000x1000.jpg` : '';
+}
+const tile = e => `<div class="tile"><a href="#/entry/${esc(e.uid)}">${shot(e) ? `<img loading="lazy" alt="${esc(e.name)}" src="${esc(art(shot(e), 'low'))}">` : '<div class="ph"></div>'}
+  ${e.qty > 1 ? `<span class="count">×${e.qty}</span>` : ''}<b>${esc(e.name)}</b>
+  <span class="dim">${esc(e.set)} · ${esc(e.number)}<br>${esc(e.finish)} · ${esc(e.condition)}</span>
+  <b>${money(unit(e) == null ? null : unit(e) * e.qty)}</b></a>
+  <button type="button" data-del="${esc(e.uid)}">Delete</button></div>`;
 const thumb = image => image ? `<img class="thumb" loading="lazy" alt="" src="${esc(art(image, 'low'))}">` : '<span class="thumb"></span>';
-const entryRow = e => `<a class="box row" href="#/entry/${esc(e.uid)}">${thumb(e.image)}
+const entryRow = e => `<a class="box row" href="#/entry/${esc(e.uid)}">${thumb(shot(e))}
   <span class="grow"><b>${esc(e.name)}</b><br><span class="dim">${esc(e.set)} · ${esc(e.number)}<br>${esc(e.finish)} · ${esc(e.condition)} · ×${e.qty}</span></span>
   <b>${money(unit(e) == null ? null : unit(e) * e.qty)}</b></a>`;
 const gridCard = (c, missing) => `<a href="#/card/${esc(c.id)}" class="${missing ? 'missing' : ''}">
@@ -298,24 +335,24 @@ function addEntry(card, finish, condition, qty, folder, fallback = '') {
 function entryPage(alive, uid) {
   const e = state.cards.find(x => x.uid === uid);
   if (!e) return location.hash = '#/collection';
-  view.innerHTML = `<h1>${esc(e.name)}</h1><div class="dim">${esc(e.set)} · #${esc(e.number)} · ${esc(e.finish)} · ${esc(e.rarity)}</div>
+  view.innerHTML = `${shot(e) ? `<img class="hero" draggable="false" alt="${esc(e.name)}" src="${esc(art(shot(e), 'high'))}">` : ''}
+    <h1>${esc(e.name)}</h1><div class="dim">${esc(e.set)} · #${esc(e.number)} · ${esc(e.finish)} · ${esc(e.rarity)}</div>
     <div class="box"><div class="dim">Estimated value of one copy</div><div class="big" id="value">${money(unit(e))}</div></div>
     <label>Condition</label><div id="cond"></div>
     <label for="qty">Quantity</label>${stepper(e.qty)}
     <label>Folder</label><div id="folder"></div>
     <p><a class="box" href="#/card/${esc(e.id)}">View card, or add another finish</a></p>
     <button id="remove">Remove from collection</button>`;
+  if (!shot(e) && !extras) loadExtras().then(() => { if (alive() && shot(e)) entryPage(alive, uid); });
   const cond = view.querySelector('#cond');
   cond.innerHTML = conditionPicker(e.condition);
   cond.onclick = ev => { const b = ev.target.closest('button'); if (b) { e.condition = b.dataset.cond; save(); cond.innerHTML = conditionPicker(e.condition); document.getElementById('value').textContent = money(unit(e)); } };
   view.querySelector('#qty').onchange = ev => { e.qty = Math.min(999, Math.max(1, Math.floor(+ev.target.value) || 1)); ev.target.value = e.qty; save(); };
   folderPicker(view.querySelector('#folder'), e.folder, v => { e.folder = v; save(); });
   onStepper();
-  view.querySelector('#remove').onclick = () => {
-    if (!confirm('Remove this card?')) return;
-    state.cards = state.cards.filter(x => x !== e);
-    save();
-    location.hash = '#/collection';
+  view.querySelector('#remove').onclick = async () => {
+    if (!await removeEntry(e)) return;
+    if (state.cards.includes(e)) entryPage(alive, uid); else location.hash = '#/collection';
   };
 }
 
@@ -336,9 +373,16 @@ function collection() {
   const draw = () => {
     const t = filters.text.toLowerCase();
     const list = state.cards.filter(e => (filters.folder === 'All' || e.folder === filters.folder) && (e.name + ' ' + e.set).toLowerCase().includes(t)).sort(SORTS[filters.sort]);
-    document.getElementById('list').innerHTML = `<div class="dim">${money(total(list))} in this view</div>` + list.map(entryRow).join('');
+    document.getElementById('list').innerHTML = `<div class="dim">${money(total(list))} in this view</div>` +
+      (list.length ? `<div class="tiles">${list.map(tile).join('')}</div>` : '<div class="dim">No cards here yet.</div>');
+  };
+  view.querySelector('#list').onclick = async ev => {
+    const b = ev.target.closest('[data-del]');
+    const e = b && state.cards.find(x => x.uid === b.dataset.del);
+    if (e && await removeEntry(e)) draw();
   };
   draw();
+  if (state.cards.some(e => !e.image)) loadExtras().then(() => { if (document.getElementById('list')) draw(); });
   onChips('folder', v => { filters.folder = v; draw(); });
   view.querySelector('#text').oninput = ev => { filters.text = ev.target.value; draw(); };
   onChips('sort', v => { filters.sort = v; draw(); });
@@ -347,10 +391,10 @@ function collection() {
     if (!name || name === 'All' || state.folders.includes(name)) return toast('Choose a new name');
     state.folders.push(name); save(); collection();
   };
-  view.querySelector('#delFolder').onclick = () => {
+  view.querySelector('#delFolder').onclick = async () => {
     const name = filters.folder;
     if (name === 'All' || !name) return toast('Select a folder first');
-    if (!confirm(`Delete "${name}"? Its cards stay, with no folder.`)) return;
+    if (!await popup('Delete folder?', `"${name}" will be deleted. Its cards stay, with no folder.`, [['yes', 'Delete folder', 'danger']])) return;
     state.folders = state.folders.filter(f => f !== name);
     state.cards.forEach(e => { if (e.folder === name) e.folder = ''; });
     save(); collection();
@@ -384,22 +428,42 @@ function databaseNotice(added) {
 // A card counts when its outline is seen and it matches the same picture `frames` times within the last
 // `window` pictures (glare flickers, so they need not be in a row). Without an outline the match has to be far stronger (`blind`).
 // A weaker match must also be clearly ahead of the next card (`clear`); a `strong` one needs less of a lead.
-const SURE = { score: 0.68, blind: 0.8, strong: 0.76, margin: 0.03, clear: 0.05, empty: 0.5, frames: 3, window: 6, maybe: 0.55, solid: 0.65, edged: 0.5 };
+const SURE = { score: 0.68, blind: 0.8, strong: 0.76, margin: 0.03, clear: 0.05, empty: 0.5, frames: 3, window: 6, maybe: 0.55, solid: 0.65, edged: 0.5, instant: 0.76 };
 const fits = ({ found, outline, solid }) => !!found[0] && found[0].score >= (outline && solid >= SURE.edged ? SURE.score : SURE.blind) 
   && margin(found) >= (found[0].score >= SURE.strong ? SURE.margin : SURE.clear);
-let matcher = null, waiting = null, jobs = 0, scanned = [];
+let matcher = null, jobs = 0, scanned = [];
+const waiting = new Map();                       // job number -> who is waiting for the answer
 
-function getMatcher(status) {
-  if (!matcher) matcher = new Promise((ok, fail) => {
+// `first` is the matcher that loads new card pictures and reports them.
+function startWorker(first = false) {
+  return new Promise((ok, fail) => {
     const worker = new Worker('matcher-worker.js');
+    worker.first = first;
     worker.onmessage = ({ data }) => {
-      if (data.updated) databaseNotice(data.added);
+      if (data.updated) { if (worker.first) databaseNotice(data.added); }
       else if (data.ready) ok(worker);
-      else if (data.failed) { worker.terminate(); matcher = null; fail(new Error(data.failed)); }
-      else if (waiting && waiting.job === data.job) waiting.done(data);
+      else if (data.failed) { worker.terminate(); fail(new Error(data.failed)); }
+      else if (data.refreshed) worker.refreshed?.();
+      else { waiting.get(data.job)?.(data); waiting.delete(data.job); }
     };
-    worker.onerror = () => { worker.terminate(); matcher = null; fail(new Error('Scanner could not start')); };
+    worker.onerror = () => { worker.terminate(); fail(new Error('Scanner could not start')); };
   });
+}
+
+// Several matchers work side by side, each straightening the picture another way. The first one is
+// enough to start; the others join as they finish loading.
+function getMatcher() {
+  if (!matcher) matcher = startWorker(true).then(first => {
+    const pool = [first], more = Math.min(3, (navigator.hardwareConcurrency || 2) - 1) - 1;
+    pool.grow = (async () => {
+      for (let i = 0; i < more; i++) {
+        const worker = await startWorker();
+        pool.push(worker);
+        pool.onjoin?.(worker);
+      }
+    })().catch(() => {});
+    return pool;
+  }, err => { matcher = null; throw err; });
   return matcher;
 }
 
@@ -413,7 +477,7 @@ async function ask(worker, source, width, height, turn = 0) {
   g.drawImage(source, 0, 0, canvas.width, canvas.height);
   const pixels = g.getImageData(0, 0, canvas.width, canvas.height).data;
   const job = ++jobs;
-  const answer = new Promise(done => { waiting = { job, done }; });
+  const answer = new Promise(done => waiting.set(job, done));
   worker.postMessage({ job, pixels, width: canvas.width, height: canvas.height, turn }, [pixels.buffer]);
   const { found, box, outline, solid } = await answer;
   // the box as fractions of the source picture
@@ -646,9 +710,9 @@ async function scan(alive) {
     Object.assign(outline.style, { inset: 'auto', left: left + box[0] * vw * scale + 'px', top: top + box[1] * vh * scale + 'px',
       width: box[2] * vw * scale + 'px', height: box[3] * vh * scale + 'px' });
   }
-  async function loop(worker) {
+  function loop(pool) {
     const mine = ++scanRun;
-    let recent = [], away = 0, misses = 0, shown = '', tilt = 0;
+    let recent = [], shown = '';
     // Closest matches, offered only while there really is a card in view.
     const guess = view.querySelector('#guess');
     const offer = list => {
@@ -662,44 +726,62 @@ async function scan(alive) {
         const b = ev.target.closest('button');
         const pick = b && list.find(f => f.id === b.dataset.id);
         if (!pick) return;
-        recent = []; misses = 0; offer([]);
+        recent = []; offer([]);
         take([{ ...pick, score: 1 }]);
       };
     };
     offer([]);
-    while (alive() && mine === scanRun) {
-      if (video.videoWidth) {
-        const seen = await ask(worker, video, video.videoWidth, video.videoHeight, tilt);
-        if (mine !== scanRun || !alive()) return;
-        const { found, box } = seen, top = found[0];
-        follow(seen.outline && top?.score >= SURE.score - 0.06 ? box : null);
-        const sure = fits(seen);
-        if (!sure) tilt = (tilt + 1) % TURNS;
-        recent = [...recent, { sure: sure ? top.id : '', card: seen.solid >= SURE.solid,
-          maybe: top?.score >= SURE.maybe ? found.slice(0, 3) : [] }].slice(-10);
-        // the same card counts again only after it has left the picture
-        if (!top || top.score < SURE.empty) { if (++away > 3) lastSeen = ''; } else away = 0;
-        const agreed = sure && recent.slice(-SURE.window).filter(f => f.sure === top.id).length >= SURE.frames;
-        if (agreed && top.id !== lastSeen) { recent = []; misses = 0; offer([]); take(found); }
-        else {
-          // Glare, a torch or plastic can keep the match short of certain: let the person choose instead.
-          if (sure) misses = 0; else misses++;
-          const seenOften = new Map();
-          recent.forEach(f => f.maybe.forEach(card => {
-            const x = seenOften.get(card.id) || { card, times: 0, total: 0 };
-            x.times++; x.total += card.score;
-            seenOften.set(card.id, x);
-          }));
-          const likely = [...seenOften.values()].filter(x => x.times >= 3 && x.card.id !== lastSeen)
-            .sort((a, b) => b.total - a.total).slice(0, 3).map(x => x.card);
-          // while unsure the picture is turned every frame, so the card's edges show only in some of them
-          const card = recent.slice(-8).some(f => f.card);                  // gone when the card leaves
-          if (card && likely.length && misses >= 8) offer(likely);
-          else if (sure || !card) offer([]);
-        }
+    let next = 0, hold = -1, seenAt = 0, outlineAt = 0, unsureSince = performance.now();
+    const since = (now, ms) => recent.filter(f => now - f.at < ms);
+
+    // one answer from one matcher
+    const judge = (seen, turn) => {
+      const now = performance.now(), { found, box } = seen, top = found[0];
+      if (seen.outline && top?.score >= SURE.score - 0.06) { outlineAt = now; follow(box); }
+      else if (now - outlineAt > 700) follow(null);
+      const sure = fits(seen);
+      if (sure) hold = turn; else if (turn === hold) hold = -1;
+      recent = [...since(now, 2500), { at: now, sure: sure ? top.id : '', card: seen.solid >= SURE.solid,
+        maybe: top?.score >= SURE.maybe ? found.slice(0, 3) : [] }];
+      // the same card counts again only after it has been out of the picture for a moment
+      if (seen.solid >= SURE.solid || top?.score >= SURE.empty) seenAt = now;
+      else if (now - seenAt > 1200) lastSeen = '';
+      // a clear match on a card with four good edges counts at once; a weaker one has to be seen twice
+      const clear = sure && top.score >= SURE.instant && seen.solid >= SURE.solid && margin(found) >= SURE.margin;
+      const agreed = sure && since(now, 1500).filter(f => f.sure === top.id).length >= 2;
+      if ((clear || agreed) && top.id !== lastSeen) {
+        recent = []; unsureSince = now; offer([]); take(found);
+        return;
       }
-      await new Promise(ok => setTimeout(ok, 90));
-    }
+      // Glare, a torch or plastic can keep the match short of certain: let the person choose instead.
+      if (sure) unsureSince = now;
+      const seenOften = new Map();
+      recent.forEach(f => f.maybe.forEach(card => {
+        const x = seenOften.get(card.id) || { card, times: 0, total: 0 };
+        x.times++; x.total += card.score;
+        seenOften.set(card.id, x);
+      }));
+      const likely = [...seenOften.values()].filter(x => x.times >= 3 && x.card.id !== lastSeen)
+        .sort((a, b) => b.total - a.total).slice(0, 3).map(x => x.card);
+      const card = since(now, 1500).some(f => f.card);                  // gone when the card leaves
+      if (card && likely.length && now - unsureSince > 1500) offer(likely);
+      else if (sure || !card) offer([]);
+    };
+
+    const work = async (matcher, place) => {
+      while (alive() && mine === scanRun) {
+        if (video.videoWidth) {
+          // one matcher stays with the way that last worked, the others try the next ways
+          const turn = place === 0 && hold >= 0 ? hold : next++ % TURNS;
+          const seen = await ask(matcher, video, video.videoWidth, video.videoHeight, turn);
+          if (mine !== scanRun || !alive()) return;
+          judge(seen, turn);
+        }
+        await new Promise(ok => setTimeout(ok, 15));
+      }
+    };
+    pool.onjoin = matcher => work(matcher, pool.indexOf(matcher));
+    pool.forEach(work);
   }
 
   view.querySelector('.seg').onclick = ev => {
@@ -740,7 +822,7 @@ async function scan(alive) {
     scanRun++; current = null; sheet.hidden = true;
     status('Reading the photo…');
     try {
-      const [worker, image] = await Promise.all([getMatcher(), createImageBitmap(file)]);
+      const [[worker], image] = await Promise.all([getMatcher(), createImageBitmap(file)]);
       let found = [];
       for (let turn = 0; turn < TURNS; turn++) {
         const seen = await ask(worker, image, image.width, image.height, turn);
@@ -825,7 +907,7 @@ function settings() {
     try {
       const data = JSON.parse(await ev.target.files[0].text());
       if (!validBackup(data)) throw new Error();
-      if (!confirm('Replace your collection with this backup?')) return;
+      if (!await popup('Restore backup?', 'Your current collection will be replaced with the one in this file.', [['yes', 'Replace', 'danger']])) return;
       data.cards.forEach(e => { e.uid = String(e.uid); e.qty = Math.max(1, Math.floor(e.qty)); });
       state = { ...blank(), ...data, settings: { ...blank().settings, ...data.settings, percent: { ...DEFAULT_PERCENT, ...data.settings.percent } } };
       save(); toast('Restored'); settings();
@@ -864,7 +946,10 @@ async function render() {
     if (saved) state = saved;
   } catch { toast('Storage is unavailable, changes will not be kept'); }
   // New cards arrive by themselves: check now and whenever the app comes back to the front.
-  const checkCards = () => getMatcher().then(w => w.postMessage({ refresh: true })).catch(() => {});
+  const checkCards = () => getMatcher().then(pool => {
+    pool[0].refreshed = () => pool.slice(1).forEach(w => w.postMessage({ refresh: true }));
+    pool[0].postMessage({ refresh: true });
+  }).catch(() => {});
   setTimeout(checkCards, 1500);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkCards(); });
   window.onhashchange = render;
