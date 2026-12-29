@@ -1,6 +1,6 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.29.29';
-const WHATS_NEW = 'Bulk scan: just confirm each card, then set finish and condition for all of them at Done.';
+const APP_VERSION = '2026.12.29.30';
+const WHATS_NEW = 'The camera and scanner start faster.';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {

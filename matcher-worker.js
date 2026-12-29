@@ -9,11 +9,13 @@ async function fetchFile(name) {
   if (!res.ok) throw new Error('No card index');
   return res;
 }
-async function update() {
+// `quick` starts from the saved copy without asking the internet; the app checks for new cards right after.
+async function update(quick) {
   const cache = await caches.open('cardindex-v1').catch(() => null);
   const saved = async name => cache && await cache.match(RAW + name);
   let latest = null, fresh = false;
-  try { latest = (await (await fetchFile('cards.ver')).text()).trim(); } catch { /* offline: use what we have */ }
+  if (!quick || !(await saved('cards.ver') && await saved('cards.json') && await saved('cards.bin')))
+    try { latest = (await (await fetchFile('cards.ver')).text()).trim(); } catch { /* offline: use what we have */ }
   const have = await saved('cards.ver');
   const version = have ? await have.text() : null;
   let json = await saved('cards.json'), bin = await saved('cards.bin');
@@ -47,7 +49,7 @@ async function update() {
 async function start() {
   const wasm = await WebAssembly.instantiate(await (await fetch('matcher.wasm')).arrayBuffer(), {});
   c = wasm.instance.exports;
-  await update();
+  await update(true);
 }
 
 const ready = start().then(() => postMessage({ ready: cards.length }), err => postMessage({ failed: err.message }));

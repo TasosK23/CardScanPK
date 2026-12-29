@@ -633,11 +633,13 @@ const makeItem = best => ({ id: best.id, name: best.name, number: best.number, i
 
 // Camera: the main back camera at high resolution, continuous focus, never zoomed.
 async function openCamera() {
-  const want = id => ({ video: { ...(id ? { deviceId: { exact: id } } : { facingMode: 'environment' }), width: { ideal: 2560 }, height: { ideal: 1440 } } });
+  const want = id => ({ video: { ...(id ? { deviceId: { exact: id } } : { facingMode: 'environment' }), width: { ideal: 1920 }, height: { ideal: 1080 } } });
   let stream;
-  const saved = state.settings.camera;
+  // the main camera found last time is opened straight away: looking for it means starting the camera twice
+  const saved = state.settings.camera || state.settings.mainCamera;
   try { stream = await navigator.mediaDevices.getUserMedia(want(saved)); }
   catch (err) { if (!saved) throw err; stream = await navigator.mediaDevices.getUserMedia(want()); }
+  const remember = () => { state.settings.mainCamera = stream.getVideoTracks()[0].getSettings().deviceId || ''; save(); };
   if (!saved) {
     // Phones have several back cameras; some cannot focus. The main one is numbered lowest.
     const index = d => Number(d.label.match(/camera2? (\d+)/)?.[1] ?? 99);
@@ -648,11 +650,12 @@ async function openCamera() {
       try { stream = await navigator.mediaDevices.getUserMedia(want(main.deviceId)); }
       catch { stream = await navigator.mediaDevices.getUserMedia(want()); }
     }
+    remember();
   }
   const track = stream.getVideoTracks()[0], caps = track.getCapabilities?.() || {};
   const set = what => track.applyConstraints({ advanced: [what] }).catch(() => {});
-  if (caps.focusMode?.includes('continuous')) await set({ focusMode: 'continuous' });
-  if (caps.zoom) await set({ zoom: Math.min(caps.zoom.max, Math.max(caps.zoom.min, 1)) });
+  if (caps.focusMode?.includes('continuous')) set({ focusMode: 'continuous' }); // no need to wait for these
+  if (caps.zoom) set({ zoom: Math.min(caps.zoom.max, Math.max(caps.zoom.min, 1)) });
   return { stream, track, caps, set };
 }
 
@@ -1062,7 +1065,7 @@ async function render() {
     pool[0].refreshed = () => pool.slice(1).forEach(w => w.postMessage({ refresh: true }));
     pool[0].postMessage({ refresh: true });
   }).catch(() => {});
-  setTimeout(checkCards, 1500);
+  setTimeout(checkCards, 300); // the scanner is made ready before you open it
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkCards(); });
   window.onhashchange = render;
   document.addEventListener('visibilitychange', () => {
