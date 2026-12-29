@@ -56,8 +56,17 @@ onmessage = async ({ data }) => {
   await ready;
   if (!cards) return;
   if (data.refresh) { await update().catch(() => {}); return; }
-  const { pixels, width, height, guide, job } = data;
-  new Uint8Array(c.memory.buffer, c.image_buffer(), pixels.length).set(pixels);
+  const { pixels, job, turn = 0 } = data;
+  const wide = data.width, high = data.height;
+  new Uint8Array(c.memory.buffer, c.raw_buffer(), pixels.length).set(pixels);
+  // The card may be sideways, upside down or slanted: make an upright copy, one way per turn.
+  const slant = c.lean(wide, high);
+  const [quarter, fine] = [[0, slant], [1, slant], [3, slant], [2, slant], [0, 0], [0, slant + 7], [0, slant - 7]][turn % 7];
+  c.turn(wide, high, quarter, fine);
+  const width = quarter & 1 ? high : wide, height = quarter & 1 ? wide : high;
+  // where the card would be if it were held in the middle
+  const tall = Math.min(height, width * 88 / 63) * 0.84;
+  const guide = [(width - tall * 63 / 88) / 2, (height - tall) / 2, tall * 63 / 88, tall];
   // Find card-shaped outlines, then recognise what is inside them. The guide is the fallback.
   const count = c.locate(width, height);
   const boxes = [...new Float32Array(c.memory.buffer, c.box_buffer(), count * 5)];
@@ -76,6 +85,13 @@ onmessage = async ({ data }) => {
     const here = [...index].map((i, k) => i < 0 ? null : { id: cards[i][0], name: cards[i][1], number: cards[i][2], image: cards[i][3], score: score[k] }).filter(Boolean);
     if (here[0] && (!found[0] || here[0].score > found[0].score)) { found = here; box = place; outline = n < count || n === count + (guide ? 1 : 0); }
     if (found[0] && found[0].score >= 0.8) break; // clearly recognised, no need to try the rest
+  }
+  if (box) {                                   // back to where it is in the camera's picture
+    const angle = (quarter * 90 + fine) * Math.PI / 180;
+    const [x, y, w, h] = box, dx = x + w / 2 - width / 2, dy = y + h / 2 - height / 2;
+    const [bw, bh] = quarter & 1 ? [h, w] : [w, h];
+    box = [wide / 2 + dx * Math.cos(angle) - dy * Math.sin(angle) - bw / 2,
+      high / 2 + dx * Math.sin(angle) + dy * Math.cos(angle) - bh / 2, bw, bh];
   }
   postMessage({ job, found, box, outline, solid });
 };

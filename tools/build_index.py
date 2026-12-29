@@ -15,6 +15,10 @@ C.search.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, F, F, F, F]
 C.box_buffer.restype = ctypes.POINTER(F)
 C.solid.argtypes = [ctypes.c_int, ctypes.c_int, F, F, F, F]
 C.solid.restype = F
+C.lean.argtypes = [ctypes.c_int, ctypes.c_int]
+C.lean.restype = F
+C.turn.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, F]
+C.raw_buffer.restype = ctypes.c_void_p
 for name in ('image_buffer', 'card_buffer'):
     getattr(C, name).restype = ctypes.c_void_p
 C.index_buffer.restype = ctypes.POINTER(ctypes.c_int)
@@ -30,10 +34,15 @@ def fetch(url):
             time.sleep(2 * (attempt + 1))
     return None
 
+EXTRA = 'https://tcgplayer-cdn.tcgplayer.com/product/{}_in_1000x1000.jpg'
+
 def picture(card):
-    data = fetch(card['image'] + '/low.webp')
+    data = fetch(card['image'] if card['image'].endswith('.jpg') else card['image'] + '/low.webp')
     try:
-        return Image.open(io.BytesIO(data)).convert('RGB') if data else None
+        image = Image.open(io.BytesIO(data)).convert('RGB') if data else None
+        if image and card['image'].endswith('.jpg'):     # a product photo: bring it to the usual size
+            image = image.resize((245, 337), Image.LANCZOS)
+        return image
     except Exception:
         return None
 
@@ -86,14 +95,18 @@ def anywhere(card, rng):
     frame = ImageEnhance.Brightness(frame).enhance(rng.uniform(0.7, 1.25))
     return frame.filter(ImageFilter.GaussianBlur(rng.uniform(0.3, 1.2)))
 
-def follow(image, n):
-    """Same steps as matcher-worker.js: find outlines, recognise what is inside them."""
-    w, h = image.size
+def follow(image, n, turn=0):
+    """Same steps as matcher-worker.js: straighten, find outlines, recognise what is inside them."""
+    wide, high = image.size
     data = image.convert('RGBA').tobytes()
-    ctypes.memmove(C.image_buffer(), data, len(data))
+    ctypes.memmove(C.raw_buffer(), data, len(data))
+    slant = C.lean(wide, high)
+    quarter, fine = [(0, slant), (1, slant), (3, slant), (2, slant), (0, 0), (0, slant + 7), (0, slant - 7)][turn]
+    C.turn(wide, high, quarter, fine)
+    w, h = (high, wide) if quarter & 1 else (wide, high)
     places = [[C.box_buffer()[i * 5 + j] for j in range(4)] for i in range(C.locate(w, h))]
-    gh = min(h, w * 88 / 63)
-    places.append([(w - gh * 63 / 88 * .84) / 2, (h - gh * .84) / 2, gh * 63 / 88 * .84, gh * .84])
+    gh = min(h, w * 88 / 63) * .84
+    places.append([(w - gh * 63 / 88) / 2, (h - gh) / 2, gh * 63 / 88, gh])
     count = len(places) - 1
     if count:
         x, y, bw, bh = places[0]
@@ -134,11 +147,14 @@ def hard(card, kind, rng):
     W, H = 410, 730
     base = tuple(rng.randrange(30, 190) for _ in range(3))
     frame = Image.new('RGB', (W, H), base)
-    w = int(W * rng.uniform(0.55, 0.8))
+    turned = kind in ('tilt', 'diagonal', 'sideways', 'upside')
+    w = int(W * (rng.uniform(0.5, 0.65) if kind in ('diagonal', 'sideways') else rng.uniform(0.55, 0.8)))
     h = int(w * 88 / 63)
     small = card.resize((w, h), Image.BICUBIC)
-    if kind == 'tilt':
-        small = small.convert('RGBA').rotate(rng.choice((-1, 1)) * rng.uniform(5, 13), expand=True, resample=Image.BICUBIC)
+    if turned:
+        degrees = {'tilt': lambda: rng.uniform(5, 13), 'diagonal': lambda: rng.uniform(20, 70),
+                   'sideways': lambda: 90 + rng.uniform(-6, 6), 'upside': lambda: 180 + rng.uniform(-6, 6)}[kind]()
+        small = small.convert('RGBA').rotate(rng.choice((-1, 1)) * degrees, expand=True, resample=Image.BICUBIC)
     if kind == 'holo':      # rainbow shine sweeping over the card
         rainbow = Image.new('RGB', (w, h))
         d = ImageDraw.Draw(rainbow)
@@ -149,7 +165,9 @@ def hard(card, kind, rng):
             d.polygon([(x, 0), (x + w // 12 + 1, 0), (x - h // 3 + w // 12 + 1, h), (x - h // 3, h)], fill=colours[(i + start) % 5])
         small = Image.blend(small, rainbow.filter(ImageFilter.GaussianBlur(8)), rng.uniform(0.2, 0.38))
     x, y = (W - w) // 2 + rng.randrange(-20, 21), (H - h) // 2 + rng.randrange(-40, 41)
-    frame.paste(small, (x, y), small if kind == 'tilt' else None)
+    if turned:
+        x, y = (W - small.width) // 2 + rng.randrange(-15, 16), (H - small.height) // 2 + rng.randrange(-40, 41)
+    frame.paste(small, (x, y), small if turned else None)
     def spot(cx, cy, rx, ry, strength, soft):
         mask = Image.new('L', (W, H), 0)
         ImageDraw.Draw(mask).ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=strength)
@@ -189,6 +207,12 @@ def main():
     listing = sorted((c for c in listing if c.get('image') and '/tcgp/' not in c['image']), key=lambda c: c['id'])
     if len(listing) < 5000:
         sys.exit('card list looks incomplete')
+    # Cards TCGdex lists without a picture (the current basic energies): use the shop's picture.
+    have = {c['id'] for c in listing}
+    for key, name, number, product in json.load(open('data/extra_images.json')):
+        if key not in have:
+            listing.append({'id': key, 'name': name, 'localId': number, 'image': EXTRA.format(product)})
+    listing.sort(key=lambda c: c['id'])
     old = {}
     if os.path.exists('data/cards.json'):
         meta, blob = json.load(open('data/cards.json')), open('data/cards.bin', 'rb').read()
@@ -262,14 +286,14 @@ def main():
     with ThreadPoolExecutor(8) as pool:
         pictures = [(i, p) for i, p in zip(fresh, pool.map(picture, [kept[i] for i in fresh])) if p]
     def look(frame):
-        """As the app does it: turn a little and try again while unsure."""
-        for angle in (0, 7, -7, 12, -12):
-            found, outline = follow(frame.rotate(angle, resample=Image.BICUBIC) if angle else frame, len(kept))
+        """As the app does it: straighten one way after another while unsure."""
+        for turn in range(7):
+            found, outline = follow(frame, len(kept), turn)
             first, score = found[0]
             if accepts(score, score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0), outline):
                 return first
         return None
-    for kind in ('clean', 'tilt', 'glare', 'torch', 'holo', 'sleeve'):
+    for kind in ('clean', 'tilt', 'diagonal', 'sideways', 'upside', 'glare', 'torch', 'holo', 'sleeve'):
         r = random.Random(41)
         ok = bad = 0
         spent = time.time()
@@ -278,6 +302,18 @@ def main():
             ok += got is not None and kept[got]['name'] == kept[i]['name']
             bad += got is not None and kept[got]['name'] != kept[i]['name']
         print(f'TEST hard {kind}: accepted right {ok / len(pictures):.0%}, wrong {bad / len(pictures):.1%}, {(time.time() - spent) / len(pictures) * 1000:.0f} ms')
+    energy = [i for i, c in enumerate(kept) if c['name'].replace('Basic ', '') in {t + ' Energy' for t in ('Grass', 'Fire', 'Water', 'Lightning', 'Psychic', 'Fighting', 'Darkness', 'Metal', 'Fairy')}]
+    new = [i for i in energy if kept[i]['id'].startswith(('sve-', 'mee-'))]
+    print(f'TEST basic energies in the index: {len(energy)}, of which newly added {len(new)}')
+    picked = random.Random(5).sample(energy, min(60, len(energy) - len(new))) + new[:40]
+    with ThreadPoolExecutor(8) as pool:
+        shown = [(i, p) for i, p in zip(picked, pool.map(picture, [kept[i] for i in picked])) if p]
+    for kind in ('clean', 'holo', 'sleeve'):
+        r = random.Random(47)
+        got = [(i, look(hard(image, kind, r))) for i, image in shown]
+        ok = sum(g is not None and kept[g]['name'].replace('Basic ', '') == kept[i]['name'].replace('Basic ', '') for i, g in got)
+        bad = sum(g is not None and kept[g]['name'].replace('Basic ', '') != kept[i]['name'].replace('Basic ', '') for i, g in got)
+        print(f'TEST energy {kind}: right type {ok / len(got):.0%}, wrong type {bad / len(got):.1%}')
     r = random.Random(43)
     empty = [look(table(r) if k % 2 else fingers(r)) for k in range(400)]
     print(f'TEST no card {len(empty)} frames (tables and fingers): accepted {sum(x is not None for x in empty)}')

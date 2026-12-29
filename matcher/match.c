@@ -372,3 +372,66 @@ float solid(int w, int h, float x, float y, float cw, float ch) {
     }
     return weakest;
 }
+
+/* ---- Cards held sideways, upside down or on a slant -------------------------------------------
+   The camera frame goes into `raw`. lean() measures how far the straight edges in it are tilted,
+   and turn() writes an upright copy into `image`, where locate() and search() read it. */
+static uint8_t raw[MAX_PIXELS * 4];
+
+uint8_t *raw_buffer(void) { return raw; }
+
+static float arc(float y, float x) {             /* atan2 in degrees, without the C library */
+    float ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+    if (ax + ay == 0) return 0;
+    float r = ax > ay ? ay / ax : ax / ay;
+    float a = r * (45.0f + (1 - r) * (14.02f + 3.79f * r));
+    if (ay > ax) a = 90 - a;
+    if (x < 0) a = 180 - a;
+    return y < 0 ? -a : a;
+}
+
+/* Degrees between -45 and 45 by which most edges are turned away from upright and level. Every edge
+   votes with four times its angle, so all four sides of a card agree. */
+float lean(int w, int h) {
+    float cs = 0, sn = 0;
+    for (int y = 1; y < h - 1; y += 2)
+        for (int x = 1; x < w - 1; x += 2) {
+            const uint8_t *p = raw + (y * w + x) * 4;
+            float gx = (float)(p[4] - p[-4]) * 0.299f + (float)(p[5] - p[-3]) * 0.587f + (float)(p[6] - p[-2]) * 0.114f;
+            float gy = (float)(p[w * 4] - p[-w * 4]) * 0.299f + (float)(p[w * 4 + 1] - p[-w * 4 + 1]) * 0.587f
+                     + (float)(p[w * 4 + 2] - p[-w * 4 + 2]) * 0.114f;
+            float m = gx * gx + gy * gy;
+            if (m < 900) continue;
+            float c2 = (gx * gx - gy * gy) / m, s2 = 2 * gx * gy / m;
+            float weight = m > 10000 ? 10000 : m;
+            cs += weight * (c2 * c2 - s2 * s2);
+            sn += weight * (2 * c2 * s2);
+        }
+    return arc(sn, cs) / 4;
+}
+
+/* Upright copy of `raw` (w by h): `quarter` right angles plus `fine` degrees (-52 to 52). With an odd
+   number of quarters the copy is h wide and w high, so nothing is cut off. */
+void turn(int w, int h, int quarter, float fine) {
+    float a = fine * 0.0174533f, a2 = a * a;
+    float s = a * (1 - a2 / 6 * (1 - a2 / 20)), c = 1 - a2 / 2 * (1 - a2 / 12 * (1 - a2 / 30));
+    for (int q = 0; q < (quarter & 3); q++) { float t = c; c = -s; s = t; }
+    int ow = quarter & 1 ? h : w, oh = quarter & 1 ? w : h;
+    for (int y = 0; y < oh; y++)
+        for (int x = 0; x < ow; x++) {
+            float dx = x + 0.5f - ow * 0.5f, dy = y + 0.5f - oh * 0.5f;
+            float fx = w * 0.5f + dx * c - dy * s - 0.5f, fy = h * 0.5f + dx * s + dy * c - 0.5f;
+            fx = fx < 0 ? 0 : fx > w - 1.001f ? w - 1.001f : fx;
+            fy = fy < 0 ? 0 : fy > h - 1.001f ? h - 1.001f : fy;
+            int ix = (int)fx, iy = (int)fy;
+            float tx = fx - ix, ty = fy - iy;
+            const uint8_t *p = raw + (iy * w + ix) * 4;
+            uint8_t *o = image + (y * ow + x) * 4;
+            for (int k = 0; k < 3; k++) {
+                float top = p[k] + (p[k + 4] - p[k]) * tx;
+                float low = p[w * 4 + k] + (p[w * 4 + k + 4] - p[w * 4 + k]) * tx;
+                o[k] = (uint8_t)(top + (low - top) * ty + 0.5f);
+            }
+            o[3] = 255;
+        }
+}

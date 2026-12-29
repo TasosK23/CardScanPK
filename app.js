@@ -132,12 +132,12 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.style.display = 'none', 2000);
 }
-const thumb = image => image ? `<img class="thumb" loading="lazy" alt="" src="${esc(image)}/low.webp">` : '<span class="thumb"></span>';
+const thumb = image => image ? `<img class="thumb" loading="lazy" alt="" src="${esc(art(image, 'low'))}">` : '<span class="thumb"></span>';
 const entryRow = e => `<a class="box row" href="#/entry/${esc(e.uid)}">${thumb(e.image)}
   <span class="grow"><b>${esc(e.name)}</b><br><span class="dim">${esc(e.set)} · ${esc(e.number)}<br>${esc(e.finish)} · ${esc(e.condition)} · ×${e.qty}</span></span>
   <b>${money(unit(e) == null ? null : unit(e) * e.qty)}</b></a>`;
 const gridCard = (c, missing) => `<a href="#/card/${esc(c.id)}" class="${missing ? 'missing' : ''}">
-  ${c.image ? `<img loading="lazy" alt="" src="${esc(c.image)}/low.webp">` : '<div class="ph"></div>'}${esc(c.name)} #${esc(c.localId)}</a>`;
+  ${c.image ? `<img loading="lazy" alt="" src="${esc(art(c.image, 'low'))}">` : '<div class="ph"></div>'}${esc(c.name)} #${esc(c.localId)}</a>`;
 const chips = (name, items, chosen) => `<div class="chips choices pills" data-group="${name}">${items.map(([v, label]) =>
   `<button type="button" data-v="${esc(v)}" class="${v === chosen ? 'on' : ''}" style="${HUES[v] ? '--hue:' + HUES[v] : ''}">${esc(label)}</button>`).join('')}</div>`;
 function onChips(name, fn) {
@@ -236,7 +236,7 @@ async function cardPage(alive, id) {
   if (!alive()) return;
   const finishes = allFinishes(card);
   const pick = { finish: finishes[0].key, condition: state.settings.condition };
-  view.innerHTML = `${card.image ? `<img class="hero" draggable="false" alt="${esc(card.name)}" src="${esc(card.image)}/high.webp">` : ''}
+  view.innerHTML = `${card.image ? `<img class="hero" draggable="false" alt="${esc(card.name)}" src="${esc(art(card.image, 'high'))}">` : ''}
     <h1>${esc(card.name)} ${(card.types || []).map(t => `<span class="badge" style="background:${TYPE_HUES[t] || '#d6d3d1'}">${esc(t)}</span>`).join('')}</h1><div class="dim">${esc(card.set.name)} · #${esc(card.localId)} · ${esc(card.rarity || '')}</div>
     <label>Finish</label><div id="finishes"></div>
     <label>Condition</label><div id="conditions"></div>
@@ -286,11 +286,11 @@ async function cardPage(alive, id) {
   };
 }
 
-function addEntry(card, finish, condition, qty, folder) {
+function addEntry(card, finish, condition, qty, folder, fallback = '') {
   const same = state.cards.find(e => e.id === card.id && e.finish === finish.label && e.condition === condition && e.folder === folder);
   if (same) same.qty += qty;
   else state.cards.push({ uid: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), id: card.id, name: card.name,
-    set: card.set.name, setId: card.set.id, number: card.localId, rarity: card.rarity || '', image: card.image || '',
+    set: card.set.name, setId: card.set.id, number: card.localId, rarity: card.rarity || '', image: card.image || fallback,
     finishKey: finish.key, finish: finish.label, condition, language: 'English',
     qty, folder, added: Date.now(), checked: Date.now(), price: prices(card, finish) });
 }
@@ -404,38 +404,30 @@ function getMatcher(status) {
 }
 
 // The whole camera frame (or photo) goes to the worker, which finds the card in it.
-// `tilt` turns the picture before matching, for a card held at an angle.
-async function ask(worker, source, width, height, tilt = 0) {
+// `turn` picks which way the picture is straightened before matching: cards need not be held upright.
+async function ask(worker, source, width, height, turn = 0) {
   const scale = Math.sqrt(300000 / (width * height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
   const g = canvas.getContext('2d', { willReadFrequently: true });
-  g.translate(canvas.width / 2, canvas.height / 2);
-  g.rotate(tilt * Math.PI / 180);
-  g.drawImage(source, -canvas.width / 2, -canvas.height / 2, canvas.width, canvas.height);
+  g.drawImage(source, 0, 0, canvas.width, canvas.height);
   const pixels = g.getImageData(0, 0, canvas.width, canvas.height).data;
-  // where the card would be if it were held in the middle
-  const area = cardArea(canvas.width, canvas.height);
-  const guide = [area.x + area.w * 0.08, area.y + area.h * 0.08, area.w * 0.84, area.h * 0.84];
   const job = ++jobs;
   const answer = new Promise(done => { waiting = { job, done }; });
-  worker.postMessage({ job, pixels, width: canvas.width, height: canvas.height, guide }, [pixels.buffer]);
+  worker.postMessage({ job, pixels, width: canvas.width, height: canvas.height, turn }, [pixels.buffer]);
   const { found, box, outline, solid } = await answer;
-  if (!box) return { found, box: null, outline: false, solid: 0 };
-  // turn the outline's middle back, then give it as fractions of the source picture
-  const [x, y, w, h] = box, turn = -tilt * Math.PI / 180;
-  const dx = x + w / 2 - canvas.width / 2, dy = y + h / 2 - canvas.height / 2;
-  const left = canvas.width / 2 + dx * Math.cos(turn) - dy * Math.sin(turn) - w / 2;
-  const top = canvas.height / 2 + dx * Math.sin(turn) + dy * Math.cos(turn) - h / 2;
-  return { found, outline, solid, box: [left / canvas.width, top / canvas.height, w / canvas.width, h / canvas.height] };
+  // the box as fractions of the source picture
+  return { found, outline, solid, box: box && [box[0] / canvas.width, box[1] / canvas.height, box[2] / canvas.width, box[3] / canvas.height] };
 }
 // Tried in turn while unsure; the one that works is kept.
-const TILTS = [0, 7, -7, 12, -12];
+const TURNS = 7;
 const margin = found => found[0].score - (found.find(f => f.name !== found[0].name)?.score || 0);
 
 // ---------- scanning ----------
 let scanMode = 'single', current = null, lastSeen = '';
-const picture = path => path ? 'https://assets.tcgdex.net/en/' + path : '';
+const picture = path => !path ? '' : path.startsWith('http') ? path : 'https://assets.tcgdex.net/en/' + path;
+// TCGdex addresses need a size on the end; a ready-made .jpg does not.
+const art = (url, size) => url.endsWith('.jpg') ? url : `${url}/${size}.webp`;
 
 // "No folder" is an empty string. `draft` chips let you make a new folder on the spot.
 function folderPicker(box, chosen, onPick) {
@@ -537,7 +529,7 @@ async function scan(alive) {
   function drawStrip() {
     if (!alive()) return;
     view.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === scanMode));
-    $('strip').innerHTML = !scanned.length ? '' : `<div class="thumbs">${scanned.slice(0, 5).map(x => x.image ? `<img alt="${esc(x.name)}" src="${esc(picture(x.image))}/low.webp">` : '<span></span>').join('')}</div>
+    $('strip').innerHTML = !scanned.length ? '' : `<div class="thumbs">${scanned.slice(0, 5).map(x => x.image ? `<img alt="${esc(x.name)}" src="${esc(art(picture(x.image), 'low'))}">` : '<span></span>').join('')}</div>
       <button type="button" class="main" id="done">Done · ${scanned.length}</button>`;
   }
   $('strip').onclick = ev => { if (ev.target.closest('#done')) review(); };
@@ -549,7 +541,7 @@ async function scan(alive) {
     const draw = () => {
       if (!alive() || sheet.hidden) return;
       const value = worth(item);
-      sheet.innerHTML = `<div class="head">${item.image ? `<img alt="${esc(item.name)}" src="${esc(picture(item.image))}/high.webp">` : ''}
+      sheet.innerHTML = `<div class="head">${item.image ? `<img alt="${esc(item.name)}" src="${esc(art(picture(item.image), 'high'))}">` : ''}
           <div class="grow"><b>${esc(item.name)}</b><div class="dim">${item.card ? esc(item.card.set.name) + ' · ' : ''}#${esc(item.number)}</div>
             <div class="big">${item.card ? money(value) : '…'}</div>
             ${item.others.length ? `<button type="button" class="link${item.twins ? ' warn' : ''}" data-act="wrong">${item.twins ? 'Same art in other sets. Check the number' : 'Wrong card?'}</button>` : ''}</div></div>
@@ -573,7 +565,7 @@ async function scan(alive) {
       else if (b.dataset.act === 'drop') { scanned.splice(scanned.indexOf(item), 1); return scanned.length ? review() : close(); }
       else if (b.dataset.act === 'wrong') return wrong(item, fromList);
       else if (b.dataset.act === 'add') {
-        addEntry(item.card, item.finish, item.condition, item.qty, folder);
+        addEntry(item.card, item.finish, item.condition, item.qty, folder, picture(item.image));
         state.settings.folder = folder;
         save(); buzz(40); toast(folder ? `Added to ${folder}` : 'Added');
         return close();
@@ -586,7 +578,7 @@ async function scan(alive) {
   }
 
   function wrong(item, fromList) {
-    open(`<div class="sub">Tap the right card</div><div class="body scroll"><div class="grid">${item.others.map(f => `<button type="button" class="pick" data-pick="${esc(f.id)}">${f.image ? `<img alt="" src="${esc(picture(f.image))}/low.webp">` : ''}${esc(f.name)} #${esc(f.number)}</button>`).join('')}</div></div>
+    open(`<div class="sub">Tap the right card</div><div class="body scroll"><div class="grid">${item.others.map(f => `<button type="button" class="pick" data-pick="${esc(f.id)}">${f.image ? `<img alt="" src="${esc(art(picture(f.image), 'low'))}">` : ''}${esc(f.name)} #${esc(f.number)}</button>`).join('')}</div></div>
       <div class="foot"><button type="button" data-act="back">Back</button></div>`);
     sheet.onclick = ev => {
       const b = ev.target.closest('button');
@@ -604,7 +596,7 @@ async function scan(alive) {
     const loading = scanned.filter(x => !x.card && !x.failed);
     open(`<div class="head"><div class="grow"><b>${scanned.length} card${scanned.length === 1 ? '' : 's'} scanned</b><div class="big">${money(sum)}</div></div></div>
       <div class="body scroll">${scanned.map((x, i) => `<button type="button" class="line" data-row="${i}">
-        ${x.image ? `<img alt="" src="${esc(picture(x.image))}/low.webp">` : '<span></span>'}
+        ${x.image ? `<img alt="" src="${esc(art(picture(x.image), 'low'))}">` : '<span></span>'}
         <span class="grow"><b>${esc(x.name)}</b> <span class="dim">#${esc(x.number)}</span>${x.twins ? ' <span class="warn">check set</span>' : ''}
           ${x.finish ? `<span class="what">${esc(finishParts(x.finish.label)[0])}</span><span class="dim">${esc([x.condition, finishParts(x.finish.label)[1]].filter(Boolean).join(' · '))}</span>`
             : `<span class="dim what">${x.failed ? 'Not loaded, tap to retry' : 'Loading…'}</span>`}</span>
@@ -619,7 +611,7 @@ async function scan(alive) {
       else if (b.dataset.act === 'more') close();
       else if (b.dataset.act === 'store') {
         const good = scanned.filter(x => x.card);
-        good.forEach(x => addEntry(x.card, x.finish, x.condition, x.qty, folder));
+        good.forEach(x => addEntry(x.card, x.finish, x.condition, x.qty, folder, picture(x.image)));
         scanned = scanned.filter(x => !x.card);
         state.settings.folder = folder;
         save(); buzz(40); toast(`${good.length} stored${folder ? ' in ' + folder : ''}`);
@@ -665,7 +657,7 @@ async function scan(alive) {
       shown = key;
       guess.hidden = !list.length;
       guess.innerHTML = !list.length ? '' : `<div class="sub">Not sure. Tap your card</div><div class="options">${list.map(f => `<button type="button" data-id="${esc(f.id)}">
-        ${f.image ? `<img alt="" src="${esc(picture(f.image))}/low.webp">` : ''}<span>${esc(f.name)} #${esc(f.number)}</span></button>`).join('')}</div>`;
+        ${f.image ? `<img alt="" src="${esc(art(picture(f.image), 'low'))}">` : ''}<span>${esc(f.name)} #${esc(f.number)}</span></button>`).join('')}</div>`;
       guess.onclick = ev => {
         const b = ev.target.closest('button');
         const pick = b && list.find(f => f.id === b.dataset.id);
@@ -677,14 +669,14 @@ async function scan(alive) {
     offer([]);
     while (alive() && mine === scanRun) {
       if (video.videoWidth) {
-        const seen = await ask(worker, video, video.videoWidth, video.videoHeight, TILTS[tilt]);
+        const seen = await ask(worker, video, video.videoWidth, video.videoHeight, tilt);
         if (mine !== scanRun || !alive()) return;
         const { found, box } = seen, top = found[0];
         follow(seen.outline && top?.score >= SURE.score - 0.06 ? box : null);
         const sure = fits(seen);
-        if (!sure) tilt = (tilt + 1) % TILTS.length;
+        if (!sure) tilt = (tilt + 1) % TURNS;
         recent = [...recent, { sure: sure ? top.id : '', card: seen.solid >= SURE.solid,
-          maybe: top?.score >= SURE.maybe ? found.slice(0, 3) : [] }].slice(-8);
+          maybe: top?.score >= SURE.maybe ? found.slice(0, 3) : [] }].slice(-10);
         // the same card counts again only after it has left the picture
         if (!top || top.score < SURE.empty) { if (++away > 3) lastSeen = ''; } else away = 0;
         const agreed = sure && recent.slice(-SURE.window).filter(f => f.sure === top.id).length >= SURE.frames;
@@ -700,8 +692,8 @@ async function scan(alive) {
           }));
           const likely = [...seenOften.values()].filter(x => x.times >= 3 && x.card.id !== lastSeen)
             .sort((a, b) => b.total - a.total).slice(0, 3).map(x => x.card);
-          // while unsure the picture is turned every frame, so an upright card shows its edges in one of five
-          const card = recent.slice(-6).some(f => f.card);                  // gone when the card leaves
+          // while unsure the picture is turned every frame, so the card's edges show only in some of them
+          const card = recent.slice(-8).some(f => f.card);                  // gone when the card leaves
           if (card && likely.length && misses >= 8) offer(likely);
           else if (sure || !card) offer([]);
         }
@@ -727,7 +719,7 @@ async function scan(alive) {
       if (!text) return;
       try {
         cards = (await findCards(text)).slice(0, 30);
-        hits.innerHTML = cards.length ? `<div class="grid">${cards.map(c => `<button type="button" class="pick" data-pick="${esc(c.id)}">${c.image ? `<img alt="" src="${esc(c.image)}/low.webp">` : ''}${esc(c.name)} #${esc(c.localId)}</button>`).join('')}</div>` : '<p>No card with that number.</p>';
+        hits.innerHTML = cards.length ? `<div class="grid">${cards.map(c => `<button type="button" class="pick" data-pick="${esc(c.id)}">${c.image ? `<img alt="" src="${esc(art(c.image, 'low'))}">` : ''}${esc(c.name)} #${esc(c.localId)}</button>`).join('')}</div>` : '<p>No card with that number.</p>';
       } catch { hits.innerHTML = '<p>The card database could not be reached.</p>'; }
     };
     sheet.onclick = ev => {
@@ -750,8 +742,8 @@ async function scan(alive) {
     try {
       const [worker, image] = await Promise.all([getMatcher(), createImageBitmap(file)]);
       let found = [];
-      for (const angle of TILTS) {
-        const seen = await ask(worker, image, image.width, image.height, angle);
+      for (let turn = 0; turn < TURNS; turn++) {
+        const seen = await ask(worker, image, image.width, image.height, turn);
         if (seen.found[0] && (!found[0] || seen.found[0].score > found[0].score)) found = seen.found;
       }
       if (!alive()) return;
