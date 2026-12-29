@@ -239,7 +239,7 @@ function search() {
 let listed = null;
 async function cardList() {
   if (listed) return listed;
-  const url = 'https://raw.githubusercontent.com/TasosK23/CardScanPK/main/data/cards.json';
+  const url = 'https://raw.githubusercontent.com/TasosK23/CardScanPK/main/data/neural.json';
   try {
     const cache = await caches.open('cardindex-v1').catch(() => null);
     const res = (cache && await cache.match(url)) || await fetch(url);
@@ -513,16 +513,19 @@ function databaseNotice(added) {
 // A card counts when its outline is seen and it matches the same picture `frames` times within the last
 // `window` pictures (glare flickers, so they need not be in a row). Without an outline the match has to be far stronger (`blind`).
 // A weaker match must also be clearly ahead of the next card (`clear`); a `strong` one needs less of a lead.
-const SURE = { score: 0.68, blind: 0.8, strong: 0.76, margin: 0.03, clear: 0.05, empty: 0.5, frames: 3, window: 6, maybe: 0.55, solid: 0.65, edged: 0.5, instant: 0.76 };
-const fits = ({ found, outline, solid }) => !!found[0] && found[0].score >= (outline && solid >= SURE.edged ? SURE.score : SURE.blind) 
-  && margin(found) >= (found[0].score >= SURE.strong ? SURE.margin : SURE.clear);
+// score: how close the card's numbers are (1 = identical); margin: how far ahead of the next name.
+// Either a high score with a small lead, or a lower score (shine, glare) with a clear lead, counts at once.
+// `again` is enough when two frames in a row say the same.
+const SURE = { high: 0.72, lead: 0.04, low: 0.55, clear: 0.06, again: 0.58, apart: 0.035, maybe: 0.48 };
+const fits = ({ found }) => !!found[0] && (found[0].score >= SURE.high ? margin(found) >= SURE.lead
+  : found[0].score >= SURE.low && margin(found) >= SURE.clear);
 let matcher = null, jobs = 0, scanned = [];
 const waiting = new Map();                       // job number -> who is waiting for the answer
 
 // `first` is the matcher that loads new card pictures and reports them.
 function startWorker(first = false) {
   return new Promise((ok, fail) => {
-    const worker = new Worker('matcher-worker.js');
+    const worker = new Worker('neural-worker.js');
     worker.first = first;
     worker.onmessage = ({ data }) => {
       if (data.updated) { if (worker.first) databaseNotice(data.added); }
@@ -535,27 +538,14 @@ function startWorker(first = false) {
   });
 }
 
-// Several matchers work side by side, each straightening the picture another way. The first one is
-// enough to start; the others join as they finish loading.
 function getMatcher() {
-  if (!matcher) matcher = startWorker(true).then(first => {
-    const pool = [first], more = Math.min(3, (navigator.hardwareConcurrency || 2) - 1) - 1;
-    pool.grow = (async () => {
-      for (let i = 0; i < more; i++) {
-        const worker = await startWorker();
-        pool.push(worker);
-        pool.onjoin?.(worker);
-      }
-    })().catch(() => {});
-    return pool;
-  }, err => { matcher = null; throw err; });
+  if (!matcher) matcher = startWorker(true).then(worker => [worker], err => { matcher = null; throw err; });
   return matcher;
 }
 
 // The whole camera frame (or photo) goes to the worker, which finds the card in it.
-// `turn` picks which way the picture is straightened before matching: cards need not be held upright.
-async function ask(worker, source, width, height, turn = 0, thorough = true) {
-  const scale = Math.sqrt(300000 / (width * height));
+async function ask(worker, source, width, height) {
+  const scale = Math.min(1, Math.sqrt(921600 / (width * height)));   // about 720 x 1280
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
   const g = canvas.getContext('2d', { willReadFrequently: true });
@@ -563,13 +553,11 @@ async function ask(worker, source, width, height, turn = 0, thorough = true) {
   const pixels = g.getImageData(0, 0, canvas.width, canvas.height).data;
   const job = ++jobs;
   const answer = new Promise(done => waiting.set(job, done));
-  worker.postMessage({ job, pixels, width: canvas.width, height: canvas.height, turn, thorough }, [pixels.buffer]);
+  worker.postMessage({ job, pixels, width: canvas.width, height: canvas.height }, [pixels.buffer]);
   const { found, box, outline, solid } = await answer;
   // the box as fractions of the source picture
   return { found, outline, solid, box: box && [box[0] / canvas.width, box[1] / canvas.height, box[2] / canvas.width, box[3] / canvas.height] };
 }
-// Tried in turn while unsure; the one that works is kept.
-const TURNS = 7;
 const margin = found => found[0].score - (found.find(f => f.name !== found[0].name)?.score || 0);
 
 // ---------- scanning ----------
@@ -850,7 +838,7 @@ async function scan(alive) {
     };
     offer([]);
     if (state.settings.readNumber) return readLoop(mine, offer);
-    let next = 0, hold = -1, seenAt = performance.now(), outlineAt = 0, unsureSince = performance.now();
+    let seenAt = performance.now(), outlineAt = 0, unsureSince = performance.now();
     const since = (now, ms) => recent.filter(f => now - f.at < ms);
 
     // The art is not coming through: read the printed number instead.
@@ -874,21 +862,20 @@ async function scan(alive) {
     let offeredByNumber = 0;
 
     // one answer from one matcher
-    const judge = (seen, turn) => {
+    const judge = seen => {
       const now = performance.now(), { found, box } = seen, top = found[0];
-      if (seen.outline && top?.score >= SURE.score - 0.06) { outlineAt = now; follow(box); }
+      if (seen.outline && top?.score >= SURE.maybe) { outlineAt = now; follow(box); }
       else if (now - outlineAt > 700) follow(null);
       const sure = fits(seen);
-      if (sure) hold = turn; else if (turn === hold) hold = -1;
-      recent = [...since(now, 2500), { at: now, sure: sure ? top.id : '', card: seen.solid >= SURE.solid,
+      recent = [...since(now, 2500), { at: now, sure: sure ? top.id : '', card: !!seen.solid,
         maybe: top?.score >= SURE.maybe ? found.slice(0, 3) : [] }];
       // the same card counts again only after it has been out of the picture for a moment
-      if (seen.solid >= SURE.solid || top?.score >= SURE.empty) seenAt = now;
+      if (seen.solid) seenAt = now;
       else if (now - seenAt > 1200) lastSeen = '';
-      // a clear match on a card with four good edges counts at once; a weaker one has to be seen twice
-      const clear = sure && top.score >= SURE.instant && seen.solid >= SURE.solid && margin(found) >= SURE.margin;
-      const agreed = sure && since(now, 1500).filter(f => f.sure === top.id).length >= 2;
-      if ((clear || agreed) && top.id !== lastSeen) {
+      // a clear match counts at once; a weaker one has to be seen twice
+      const agreed = !!top && top.score >= SURE.again && margin(found) >= SURE.apart
+        && since(now, 1500).filter(f => f.maybe[0]?.id === top.id).length >= 2;
+      if ((sure || agreed) && top.id !== lastSeen) {
         recent = []; unsureSince = now; offer([]); take(found);
         return;
       }
@@ -900,32 +887,26 @@ async function scan(alive) {
         x.times++; x.total += card.score;
         seenOften.set(card.id, x);
       }));
-      const likely = [...seenOften.values()].filter(x => x.times >= 3 && x.card.id !== lastSeen)
+      const likely = [...seenOften.values()].filter(x => x.times >= 2 && x.card.id !== lastSeen)
         .sort((a, b) => b.total - a.total).slice(0, 3).map(x => x.card);
       const card = since(now, 1500).some(f => f.card);                  // gone when the card leaves
       if (!sure && box && (card || top?.score >= SURE.maybe) && !reading && now - unsureSince > 700) byNumber(box);
       if (now - offeredByNumber < 4000) return;                          // leave the number's choices up
-      if (card && likely.length && now - unsureSince > 1500) offer(likely);
+      if (card && likely.length && now - unsureSince > 900) offer(likely);
       else if (sure || !card) offer([]);
     };
 
-    const work = async (matcher, place) => {
-      let looks = 0;
+    const work = async matcher => {
       while (alive() && mine === scanRun) {
         if (video.videoWidth) {
-          // one matcher stays with the way that last worked, the others try the next ways
-          const turn = place === 0 ? Math.max(0, hold) : next++ % TURNS; // most cards are held upright
-          // quick looks first; when a card stays unclear, every other look is the slower, careful one
-          const thorough = performance.now() - unsureSince > 900 && ++looks % 2 === 0;
-          const seen = await ask(matcher, video, video.videoWidth, video.videoHeight, turn, thorough);
+          const seen = await ask(matcher, video, video.videoWidth, video.videoHeight);
           if (mine !== scanRun || !alive()) return;
-          judge(seen, turn);
+          judge(seen);
         }
         await new Promise(ok => setTimeout(ok, 15));
       }
     };
-    pool.onjoin = matcher => work(matcher, pool.indexOf(matcher));
-    pool.forEach(work);
+    work(pool[0]);
   }
 
   // Number mode: read the box again and again, each time cleaned up another way.
@@ -1015,12 +996,9 @@ async function scan(alive) {
     try {
       const [[worker], image] = await Promise.all([getMatcher(), createImageBitmap(file)]);
       let found = [];
-      for (let turn = 0; turn < TURNS; turn++) {
-        const seen = await ask(worker, image, image.width, image.height, turn);
-        if (seen.found[0] && (!found[0] || seen.found[0].score > found[0].score)) found = seen.found;
-      }
+      found = (await ask(worker, image, image.width, image.height)).found;
       if (!alive()) return;
-      if (found[0] && found[0].score >= SURE.score) take(found);
+      if (found[0] && found[0].score >= SURE.maybe) take(found);
       else status('Not recognised. Try again closer, or use Number.');
     } catch { status('Could not read that photo, or there is no connection.'); }
     resume();
@@ -1046,7 +1024,7 @@ async function scan(alive) {
   } catch {
     status('No camera access. Allow the camera for this page, or use Photo or Number.');
   }
-  status(camera ? 'Getting the card pictures ready…' : $('status').textContent);
+  status(camera ? 'Setting up the scanner (the first time takes longer)…' : $('status').textContent);
   try {
     ready = await getMatcher();
     if (!alive() || !camera) return;
@@ -1072,7 +1050,8 @@ function settings() {
     <h2>App</h2><div class="dim">Version ${APP_VERSION}</div><button id="check">Check for updates</button>
     <h2>Prices</h2><button id="update">Update prices now</button>
     <h2>Backup</h2><button id="backup">Save backup file</button>
-    <label for="file">Restore backup</label><input type="file" id="file" accept=".json">`;
+    <label for="file">Restore backup</label><input type="file" id="file" accept=".json">
+    <h2>Credits</h2><div class="dim">Card recognition: models from <a href="https://github.com/HanClinto/CollectorVision">CollectorVision</a> (AGPL-3.0). <a href="https://github.com/TasosK23/CardScanPK">This app's source code</a>.</div>`;
   onChips('currency', v => { s.currency = v; save(); });
   const cond = view.querySelector('#cond');
   cond.innerHTML = conditionPicker(s.condition);

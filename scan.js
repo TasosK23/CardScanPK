@@ -1,4 +1,4 @@
-// Camera helpers. Card recognition is in matcher/match.c and matcher-worker.js.
+// Camera helpers. Card recognition is in neural-worker.js.
 let camera = null, scanRun = 0;
 
 // Largest centred rectangle with the shape of a card.

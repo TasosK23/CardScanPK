@@ -11,4 +11,6 @@ Every release: bump APP_VERSION in update.js and the number in version.json.
 
 Special versions (Cosmos holo etc.) come from tcgcsv.com (TCGplayer), rebuilt daily by .github/workflows/prices.yml.
 
-Scanning matches the card picture (matcher/match.c, compiled to matcher.wasm by matcher/build.sh). The picture index in data/ is rebuilt daily by .github/workflows/index.yml.
+Scanning uses two small neural networks in the browser (neural-worker.js, models from CollectorVision). The index in data/neural* is rebuilt daily by .github/workflows/neural.yml.
+
+License: the recognition models in models/ are AGPL-3.0 (models/LICENSE); this app's source is public here.
