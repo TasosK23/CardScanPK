@@ -205,3 +205,19 @@ a.box.row{margin:10px 0}
 .mbox button.danger{background:#ff6b81;border-color:#ff6b81;color:#17080b;font-weight:700}
 input[type=file]{padding:8px}
 input[type=file]::file-selector-button{background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:12px;padding:8px 14px;margin-right:10px;font:inherit}
+/* marking cards for deletion */
+[data-group="dir"]{margin-top:8px}
+#pick{width:100%;margin:12px 0 4px}
+.tile .delmark:empty{display:none}
+.tile .delmark{position:absolute;top:16px;left:16px;background:#ff3b5c;color:#fff;border-radius:10px;padding:2px 9px;font-size:13px;font-weight:700}
+.tiles.picking .tile{cursor:pointer;-webkit-user-select:none;user-select:none}
+.tiles.picking .tile button{display:none}
+.tile.marked{border-color:#ff3b5c;box-shadow:0 0 0 3px #ff3b5c}
+#pickbar{position:fixed;left:12px;right:12px;bottom:calc(108px + env(safe-area-inset-bottom));z-index:15;display:flex;align-items:center;gap:8px;background:var(--card);border:2px solid #ff3b5c;border-radius:22px;padding:10px 10px 10px 16px;box-shadow:0 8px 30px #000a}
+#pickbar[hidden],#pick[hidden]{display:none}
+#pickbar span{flex:1;font-weight:700}
+#pickbar button{width:auto;margin:0}
+#pickbar button.danger{background:#ff6b81;border-color:#ff6b81;color:#17080b;font-weight:700}
+#pickbar button:disabled{opacity:.4}
+#list:has(.picking){padding-bottom:90px}
+.tile.marked .count{display:none}

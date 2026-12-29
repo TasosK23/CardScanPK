@@ -164,7 +164,7 @@ function shot(e) {
   const key = Object.keys(extras?.base || {}).find(k => k.startsWith(start) && k.endsWith(end));
   return key ? `https://tcgplayer-cdn.tcgplayer.com/product/${extras.base[key][0].id}_in_1000x1000.jpg` : '';
 }
-const tile = e => `<div class="tile"><a href="#/entry/${esc(e.uid)}">${shot(e) ? `<img loading="lazy" alt="${esc(e.name)}" src="${esc(art(shot(e), 'low'))}">` : '<div class="ph"></div>'}
+const tile = e => `<div class="tile" data-uid="${esc(e.uid)}"><span class="delmark"></span><a href="#/entry/${esc(e.uid)}">${shot(e) ? `<img loading="lazy" alt="${esc(e.name)}" src="${esc(art(shot(e), 'low'))}">` : '<div class="ph"></div>'}
   ${e.qty > 1 ? `<span class="count">×${e.qty}</span>` : ''}<b>${esc(e.name)}</b>
   <span class="dim">${esc(e.set)} · ${esc(e.number)}<br>${esc(e.finish)} · ${esc(e.condition)}</span>
   <b>${money(unit(e) == null ? null : unit(e) * e.qty)}</b></a>
@@ -356,27 +356,59 @@ function entryPage(alive, uid) {
   };
 }
 
-const filters = { folder: 'All', sort: 'Newest', text: '' };
-const SORTS = { Newest: (a, b) => b.added - a.added, Value: (a, b) => (unit(b) || 0) * b.qty - (unit(a) || 0) * a.qty,
+const filters = { folder: 'All', sort: 'Date', dir: 'desc', text: '' };
+// Each comparator is ascending; the direction chips turn it round.
+const SORTS = { Date: (a, b) => a.added - b.added, Value: (a, b) => (unit(a) || 0) * a.qty - (unit(b) || 0) * b.qty,
   Name: (a, b) => a.name.localeCompare(b.name), Set: (a, b) => a.set.localeCompare(b.set) || String(a.number).localeCompare(String(b.number), undefined, { numeric: true }) };
+const FIRST_DIR = { Date: 'desc', Value: 'desc', Name: 'asc', Set: 'asc' };
 function collection() {
   if (!['All', ''].includes(filters.folder) && !state.folders.includes(filters.folder)) filters.folder = 'All';
   view.innerHTML = `<h1>Collection</h1>
     ${chips('folder', [['All', 'All'], ['', 'No folder'], ...state.folders.map(f => [f, f])], filters.folder)}
     <label for="text">Filter</label><input id="text" value="${esc(filters.text)}" placeholder="Name or set">
     <label>Sort by</label>${chips('sort', Object.keys(SORTS).map(k => [k, k]), filters.sort)}
+    ${chips('dir', [['asc', '↑ Ascending'], ['desc', '↓ Descending']], filters.dir)}
+    <button type="button" id="pick">Select cards to delete</button>
     <div id="list"></div>
+    <div id="pickbar" hidden><span id="picked"></span><button type="button" id="pickDelete" class="danger">Delete</button><button type="button" id="pickCancel">Cancel</button></div>
     <h2>Folders</h2><div class="row"><input id="newFolder" placeholder="New folder name"><button id="addFolder">Add folder</button></div>
     <label></label><button id="delFolder">Delete selected folder</button>
     <h2>Wishlist</h2>${state.wishlist.length ? `<div class="grid">${state.wishlist.map(c => gridCard(c)).join('')}</div>` : '<div class="dim">Empty</div>'}
     <h2>Export</h2><button id="csv">Export CSV</button>`;
+  // While selecting: saved card -> how many of its copies are marked for deleting.
+  let picking = null;
+  const bar = () => {
+    const n = picking ? [...picking.values()].reduce((sum, x) => sum + x, 0) : 0;
+    view.querySelector('#pickbar').hidden = !picking;
+    view.querySelector('#pick').hidden = !!picking;
+    view.querySelector('#picked').textContent = n ? `${n} card${n === 1 ? '' : 's'} marked` : 'Tap cards to mark them';
+    view.querySelector('#pickDelete').disabled = !n;
+  };
+  const mark = (el, e) => {
+    const n = picking.get(e.uid) || 0;
+    el.classList.toggle('marked', n > 0);
+    el.querySelector('.delmark').textContent = n ? (e.qty > 1 ? `Delete ${n} of ${e.qty}` : 'Delete') : '';
+  };
   const draw = () => {
     const t = filters.text.toLowerCase();
-    const list = state.cards.filter(e => (filters.folder === 'All' || e.folder === filters.folder) && (e.name + ' ' + e.set).toLowerCase().includes(t)).sort(SORTS[filters.sort]);
+    const list = state.cards.filter(e => (filters.folder === 'All' || e.folder === filters.folder) && (e.name + ' ' + e.set).toLowerCase().includes(t)).sort((a, b) => (filters.dir === 'asc' ? 1 : -1) * SORTS[filters.sort](a, b));
     document.getElementById('list').innerHTML = `<div class="dim">${money(total(list))} in this view</div>` +
-      (list.length ? `<div class="tiles">${list.map(tile).join('')}</div>` : '<div class="dim">No cards here yet.</div>');
+      (list.length ? `<div class="tiles${picking ? ' picking' : ''}">${list.map(tile).join('')}</div>` : '<div class="dim">No cards here yet.</div>');
+    if (picking) view.querySelectorAll('.tile').forEach(el => mark(el, state.cards.find(x => x.uid === el.dataset.uid)));
+    bar();
   };
   view.querySelector('#list').onclick = async ev => {
+    if (picking) {
+      const el = ev.target.closest('.tile');
+      if (!el) return;
+      ev.preventDefault();
+      const e = state.cards.find(x => x.uid === el.dataset.uid);
+      // One tap marks one copy, each further tap one more; a tap past the last copy unmarks them all.
+      picking.set(e.uid, ((picking.get(e.uid) || 0) + 1) % (e.qty + 1));
+      buzz(15);
+      mark(el, e);
+      return bar();
+    }
     const b = ev.target.closest('[data-del]');
     const e = b && state.cards.find(x => x.uid === b.dataset.del);
     if (e && await removeEntry(e)) draw();
@@ -385,7 +417,23 @@ function collection() {
   if (state.cards.some(e => !e.image)) loadExtras().then(() => { if (document.getElementById('list')) draw(); });
   onChips('folder', v => { filters.folder = v; draw(); });
   view.querySelector('#text').oninput = ev => { filters.text = ev.target.value; draw(); };
-  onChips('sort', v => { filters.sort = v; draw(); });
+  onChips('sort', v => {
+    filters.sort = v; filters.dir = FIRST_DIR[v];
+    view.querySelectorAll('[data-group="dir"] button').forEach(b => b.classList.toggle('on', b.dataset.v === filters.dir));
+    draw();
+  });
+  onChips('dir', v => { filters.dir = v; draw(); });
+  view.querySelector('#pick').onclick = () => { if (!state.cards.length) return toast('No cards to delete'); picking = new Map(); draw(); };
+  view.querySelector('#pickCancel').onclick = () => { picking = null; draw(); };
+  view.querySelector('#pickDelete').onclick = async () => {
+    const n = [...picking.values()].reduce((sum, x) => sum + x, 0);
+    if (!await popup('Delete cards?', `${n} card${n === 1 ? '' : 's'} will be deleted from your collection.`, [['yes', `Delete ${n}`, 'danger']])) return;
+    for (const e of state.cards) e.qty -= picking.get(e.uid) || 0;
+    state.cards = state.cards.filter(e => e.qty > 0);
+    picking = null;
+    save(); draw();
+    toast(`Deleted ${n}`);
+  };
   view.querySelector('#addFolder').onclick = () => {
     const name = document.getElementById('newFolder').value.trim();
     if (!name || name === 'All' || state.folders.includes(name)) return toast('Choose a new name');
