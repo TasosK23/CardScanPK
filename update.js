@@ -1,6 +1,6 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.29.36';
-const WHATS_NEW = 'The scanner gets ready sooner. Settings shows how long it took.';
+const APP_VERSION = '2026.12.29.37';
+const WHATS_NEW = 'The links under Credits now match the rest of the app.';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {
