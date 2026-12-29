@@ -166,6 +166,21 @@ static float piece(const int8_t *a, const int8_t *b, int gw, int x0, int x1, int
     return (ab - (float)sa * sb / n) / root(va * vb);
 }
 
+/* A reverse holo shines everywhere except the picture, so the picture is also compared on its own.
+   The window below is where it sits on a card. The worst of its six pieces is left out. */
+int art_percent = 0;
+static float by_art(const int8_t *a, const int8_t *b) {
+    int x0 = LW * 8 / 100, x1 = LW * 92 / 100, y0 = LH * 11 / 100, y1 = LH * 47 / 100;
+    float sum = 0, worst = 2;
+    for (int j = 0; j < 2; j++)
+        for (int i = 0; i < 3; i++) {
+            float c = piece(a, b, LW, x0 + (x1 - x0) * i / 3, x0 + (x1 - x0) * (i + 1) / 3, y0 + (y1 - y0) * j / 2, y0 + (y1 - y0) * (j + 1) / 2);
+            sum += c;
+            if (c < worst) worst = c;
+        }
+    return (sum - worst) / 5;
+}
+
 static float by_pieces(const int8_t *a, const int8_t *b) {
     float v[48];
     int n = 0;
@@ -249,7 +264,7 @@ void search(int n, int w, int h, float x, float y, float cw, float ch) {
         float mix = mix_percent / 100.0f;
         for (int t = 0; t < recheck && top[t] >= 0; t++) {
             int i = top[t];
-            float best = -2;
+            float best = -2, art = -2;
             for (int s = -1; s <= 1; s++)
                 for (int a = -1; a <= 1; a++)
                     for (int b = -1; b <= 1; b++) {
@@ -258,8 +273,10 @@ void search(int n, int w, int h, float x, float y, float cw, float ch) {
                         flatten(f);
                         float v = by_pieces(f, cards + short_idx[i] * DIM);
                         if (v > best) best = v;
+                        if (art_percent) { float u = by_art(f, cards + short_idx[i] * DIM); if (u > art) art = u; }
                     }
             fine[i] = mix * best + (1 - mix) * high[t];
+            if (art_percent && art * art_percent / 100 > fine[i]) fine[i] = art * art_percent / 100;
         }
         /* cards that were not rechecked must not overtake the rechecked ones */
         float floor = 2;
