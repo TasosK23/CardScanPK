@@ -184,18 +184,30 @@ async function model(name, providers) {
   return ort.InferenceSession.create(bytes, { executionProviders: providers });
 }
 // The graphics chip is several times faster, but only used if it gives the same answer as the processor.
+// The verdict is remembered, so that later starts load the networks once instead of twice.
+const verdict = async value => {
+  const cache = await caches.open('cardnet-v1').catch(() => null);
+  if (!cache) return '';
+  if (value !== undefined) return cache.put('graphics-verdict', new Response(value));
+  return (await cache.match('graphics-verdict'))?.text() || '';
+};
+const both = async provider => [await model('cornelius', [provider]), await model('milo', [provider])];
 async function load() {
-  [detect, embed] = [await model('cornelius', ['wasm']), await model('milo', ['wasm'])];
-  if (!navigator.gpu) return;
+  const known = navigator.gpu ? await verdict() : 'no';
+  if (known === 'yes') try { [detect, embed] = await both('webgpu'); return; } catch { /* decide again */ }
+  [detect, embed] = await both('wasm');
+  if (known === 'no') return;
   try {
-    const [fastDetect, fastEmbed] = [await model('cornelius', ['webgpu']), await model('milo', ['webgpu'])];
+    const [fastDetect, fastEmbed] = await both('webgpu');
     const probe = new Float32Array(3 * SIZE * SIZE).map((_, i) => Math.sin(i * 0.013) + Math.sin(i * 0.00071));
     const input = () => new ort.Tensor('float32', probe, [1, 3, SIZE, SIZE]);
     const a = (await run(embed, input()))[embed.outputNames[0]].data, b = (await run(fastEmbed, input()))[fastEmbed.outputNames[0]].data;
     let ab = 0, aa = 0, bb = 0;
     for (let k = 0; k < 128; k++) { ab += a[k] * b[k]; aa += a[k] * a[k]; bb += b[k] * b[k]; }
-    if (ab / Math.sqrt(aa * bb) > 0.99) [detect, embed] = [fastDetect, fastEmbed];
-  } catch { /* the processor does it */ }
+    const good = ab / Math.sqrt(aa * bb) > 0.99;
+    if (good) [detect, embed] = [fastDetect, fastEmbed];
+    await verdict(good ? 'yes' : 'no');
+  } catch { await verdict('no'); /* the processor does it */ }
 }
 
 const ready = Promise.all([load(), update(true)]).then(() => postMessage({ ready: cards.length }), err => postMessage({ failed: err.message }));
@@ -206,7 +218,8 @@ onmessage = ({ data }) => {
     if (!cards || !embed) return;
     if (data.refresh) { await update().catch(() => {}); postMessage({ refreshed: true }); return; }
     let answer = { found: [], box: null, outline: false, solid: 0 };
-    try { answer = await recognise(data.pixels, data.width, data.height); } catch (err) { console.error(err); }
+    try { answer = await recognise(data.pixels, data.width, data.height); }
+    catch (err) { console.error(err); await verdict(''); }   // next start checks the graphics chip again
     postMessage({ job: data.job, ...answer });
   });
 };

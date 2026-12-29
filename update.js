@@ -1,6 +1,6 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.29.34';
-const WHATS_NEW = 'New scanner: cards at any angle, shiny ones too. The first start downloads about 40 MB, so use Wi-Fi.';
+const APP_VERSION = '2026.12.29.35';
+const WHATS_NEW = 'The scanner always opens on the camera, and coming back to it is much quicker.';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {

@@ -625,6 +625,10 @@ async function openCamera() {
   let stream;
   // the main camera found last time is opened straight away: looking for it means starting the camera twice
   const saved = state.settings.camera || state.settings.mainCamera;
+  clearTimeout(closing);
+  const same = !state.settings.camera || opened?.track.getSettings().deviceId === state.settings.camera;
+  if (opened?.track.readyState === 'live' && same) return opened;
+  releaseCamera();
   try { stream = await navigator.mediaDevices.getUserMedia(want(saved)); }
   catch (err) { if (!saved) throw err; stream = await navigator.mediaDevices.getUserMedia(want()); }
   const remember = () => { state.settings.mainCamera = stream.getVideoTracks()[0].getSettings().deviceId || ''; save(); };
@@ -644,10 +648,11 @@ async function openCamera() {
   const set = what => track.applyConstraints({ advanced: [what] }).catch(() => {});
   if (caps.focusMode?.includes('continuous')) set({ focusMode: 'continuous' }); // no need to wait for these
   if (caps.zoom) set({ zoom: Math.min(caps.zoom.max, Math.max(caps.zoom.min, 1)) });
-  return { stream, track, caps, set };
+  return opened = { stream, track, caps, set };
 }
 
 async function scan(alive) {
+  state.settings.readNumber = false;   // the scanner always opens on the camera; Number is chosen each time
   view.innerHTML = `<div class="scanbar">
       <div class="seg"><button type="button" data-mode="single">Single</button><button type="button" data-mode="bulk">Bulk</button></div>
       <button type="button" id="torch" hidden>Light</button><button type="button" id="keys">Number</button>
@@ -1096,7 +1101,7 @@ const TABS = [['home', 'Home', '#38bdf8', 'M3 11l9-8 9 8M5 9.5V21h5v-6h4v6h5V9.5
 let visit = 0;
 async function render() {
   const [, name = 'home', ...rest] = location.hash.split('/');
-  stopCamera();
+  stopCamera(true);
   const mine = ++visit, alive = () => mine === visit;
   const tab = { sets: 'search', set: 'search', card: 'search', entry: 'collection' }[name] || name;
   document.getElementById('nav').innerHTML = TABS.map(([id, label, hue, path]) => `<a href="#/${id}" class="${id === tab ? 'on' : ''} t-${id}" style="--hue:${hue}"><span>${icon(path)}</span>${label}</a>`).join('');
@@ -1124,8 +1129,8 @@ async function render() {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkCards(); });
   window.onhashchange = render;
   document.addEventListener('visibilitychange', () => {
-    if (location.hash !== '#/scan') return;
-    if (document.hidden) stopCamera(); else render();
+    if (document.hidden) stopCamera();   // never left running in the background
+    else if (location.hash === '#/scan') render();
   });
   await render();
   if (state.cards.length) { await refresh(false); if (['', '#/home'].includes(location.hash)) home(); }
