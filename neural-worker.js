@@ -26,7 +26,7 @@ async function update(quick) {
   const have = await saved('neural.ver');
   const version = have ? await have.text() : null;
   let [json, bin, art] = [await saved('neural.json'), await saved('neural.bin'), await saved('neural_art.bin')];
-  const before = json ? new Set((await json.clone().json()).cards.map(card => card[0])) : null;
+  const before = json && latest && latest !== version ? new Set((await json.clone().json()).cards.map(card => card[0])) : null;
   if (!json || !bin || !art || (latest && latest !== version)) {
     try {
       const got = await Promise.all(FILES.map(fetchFile));
@@ -214,9 +214,12 @@ const ready = Promise.all([load(), update(true)]).then(() => postMessage({ ready
 
 let line = ready;                                       // one picture at a time
 onmessage = ({ data }) => {
+  if (data.refresh) {                                   // beside the scanning, not in front of it
+    ready.then(() => update()).catch(() => {}).then(() => postMessage({ refreshed: true }));
+    return;
+  }
   line = line.then(async () => {
     if (!cards || !embed) return;
-    if (data.refresh) { await update().catch(() => {}); postMessage({ refreshed: true }); return; }
     let answer = { found: [], box: null, outline: false, solid: 0 };
     try { answer = await recognise(data.pixels, data.width, data.height); }
     catch (err) { console.error(err); await verdict(''); }   // next start checks the graphics chip again

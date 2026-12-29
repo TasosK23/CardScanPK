@@ -519,7 +519,7 @@ function databaseNotice(added) {
 const SURE = { high: 0.72, lead: 0.04, low: 0.55, clear: 0.06, again: 0.58, apart: 0.035, maybe: 0.48 };
 const fits = ({ found }) => !!found[0] && (found[0].score >= SURE.high ? margin(found) >= SURE.lead
   : found[0].score >= SURE.low && margin(found) >= SURE.clear);
-let matcher = null, jobs = 0, scanned = [];
+let matcher = null, jobs = 0, scanned = [], scannerSeconds = 0;
 const waiting = new Map();                       // job number -> who is waiting for the answer
 
 // `first` is the matcher that loads new card pictures and reports them.
@@ -1052,7 +1052,7 @@ function settings() {
     <h2>Condition % of market price</h2>
     ${CONDITIONS.map((c, i) => `<div class="row"><label class="grow" for="p${i}">${c}</label><input style="width:90px" id="p${i}" data-c="${c}" type="number" min="0" max="300" value="${s.percent[c]}"></div>`).join('')}
     <label></label><button id="reset">Reset percentages</button>
-    <h2>App</h2><div class="dim">Version ${APP_VERSION}</div><button id="check">Check for updates</button>
+    <h2>App</h2><div class="dim">Version ${APP_VERSION}${scannerSeconds ? ` · scanner was ready in ${scannerSeconds.toFixed(1)} s` : ''}</div><button id="check">Check for updates</button>
     <h2>Prices</h2><button id="update">Update prices now</button>
     <h2>Backup</h2><button id="backup">Save backup file</button>
     <label for="file">Restore backup</label><input type="file" id="file" accept=".json">
@@ -1115,6 +1115,8 @@ async function render() {
 }
 
 (async () => {
+  const began = performance.now();
+  getMatcher().then(() => { scannerSeconds = (performance.now() - began) / 1000; }, () => {});  // first thing, so it is ready sooner
   try {
     db = await openDb();
     const saved = await load();
@@ -1125,7 +1127,7 @@ async function render() {
     pool[0].refreshed = () => pool.slice(1).forEach(w => w.postMessage({ refresh: true }));
     pool[0].postMessage({ refresh: true });
   }).catch(() => {});
-  setTimeout(checkCards, 300); // the scanner is made ready before you open it
+  setTimeout(checkCards, 300);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkCards(); });
   window.onhashchange = render;
   document.addEventListener('visibilitychange', () => {

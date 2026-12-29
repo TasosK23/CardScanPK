@@ -1,5 +1,5 @@
 // Network first for the app's own files, cached copy when offline. Card data is kept separately.
-const CACHE = 'cardscannerpk-v40';
+const CACHE = 'cardscannerpk-v41';
 const FILES = ['./', 'index.html', 'style.css', 'prices.js', 'app.js', 'update.js', 'scan.js', 'numread.js', 'neural-worker.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
@@ -20,7 +20,8 @@ self.addEventListener('fetch', e => {
     e.respondWith(caches.open('cardnet-v1').then(async c => await c.match(e.request) || fetch(e.request).then(res => {
       if (res.ok) c.put(e.request, res.clone());
       return res;
-    })).then(isolated));
+    // untouched, so the browser can keep the compiled form; only scripts need the headers
+    })).then(res => /\.m?js$/.test(new URL(e.request.url).pathname) ? isolated(res) : res));
     return;
   }
   e.respondWith(fetch(e.request.url, { cache: 'no-cache' }).then(res => {
