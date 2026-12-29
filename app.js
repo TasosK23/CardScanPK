@@ -174,7 +174,7 @@ const entryRow = e => `<a class="box row" href="#/entry/${esc(e.uid)}">${thumb(s
   <span class="grow"><b>${esc(e.name)}</b><br><span class="dim">${esc(e.set)} · ${esc(e.number)}<br>${esc(e.finish)} · ${esc(e.condition)} · ×${e.qty}</span></span>
   <b>${money(unit(e) == null ? null : unit(e) * e.qty)}</b></a>`;
 const gridCard = (c, missing) => `<a href="#/card/${esc(c.id)}" class="${missing ? 'missing' : ''}">
-  ${c.image ? `<img loading="lazy" alt="" src="${esc(art(c.image, 'low'))}">` : '<div class="ph"></div>'}${esc(c.name)} #${esc(c.localId)}</a>`;
+  ${c.image ? `<img loading="lazy" alt="" src="${esc(art(c.image, 'low'))}">` : '<div class="ph"></div>'}${esc(c.name)} #${esc(c.localId)}${c.setName ? `<span class="dim">${esc(c.setName)}</span>` : ''}</a>`;
 const chips = (name, items, chosen) => `<div class="chips choices pills" data-group="${name}">${items.map(([v, label]) =>
   `<button type="button" data-v="${esc(v)}" class="${v === chosen ? 'on' : ''}" style="${HUES[v] ? '--hue:' + HUES[v] : ''}">${esc(label)}</button>`).join('')}</div>`;
 function onChips(name, fn) {
@@ -232,17 +232,50 @@ function search() {
   document.getElementById('f').onsubmit = ev => { ev.preventDefault(); run(); };
   if (lastQuery) run();
 }
+// Every card the scanner knows: [id, name, number, picture]. Kept by the scanner, so this usually works offline.
+let listed = null;
+async function cardList() {
+  if (listed) return listed;
+  const url = 'https://raw.githubusercontent.com/TasosK23/CardScanPK/main/data/cards.json';
+  try {
+    const cache = await caches.open('cardindex-v1').catch(() => null);
+    const res = (cache && await cache.match(url)) || await fetch(url);
+    if (res.ok) listed = (await res.json()).cards.map(([id, name, localId, image]) => ({ id, name, localId, image: picture(image) }));
+  } catch { /* the card database is asked as well */ }
+  return listed || [];
+}
+// "029", "29" and "TG05" / "TG5" are the same number.
+const numberKey = n => String(n).toUpperCase().replace(/^([A-Z]*)0+(?=\d)/, '$1');
+
+// Finds cards by name or by printed number. A number is never thrown away because the rest did not fit:
+// the set total and any extra word only move the best matches to the front.
 async function findCards(q) {
-  const m = q.match(/^([A-Za-z]{0,4}\d{1,4})\s*(?:\/\s*[A-Za-z]{0,4}(\d{1,4}))?$/);
-  if (!m) return api('/cards?name=' + encodeURIComponent(q));
-  const ids = [...new Set([m[1].toUpperCase(), /^\d+$/.test(m[1]) ? m[1].padStart(3, '0') : m[1], /^\d+$/.test(m[1]) ? String(+m[1]) : m[1]])];
-  let cards = (await Promise.all(ids.map(n => api('/cards?localId=eq:' + encodeURIComponent(n))))).flat();
-  if (m[2]) {
-    const sets = await api('/sets');
-    const match = new Set(sets.filter(s => s.cardCount && s.cardCount.official === +m[2]).map(s => s.id));
-    cards = cards.filter(c => match.has(c.id.slice(0, c.id.lastIndexOf('-'))));
-  }
-  return cards;
+  const m = q.trim().match(/^(.*?)\s*(?<![A-Za-z\d])([A-Za-z]{0,5}\d{1,4}[A-Za-z]?)\s*(?:[\/\\|]\s*([A-Za-z]{0,4}\s?\d{1,4}))?$/);
+  if (!m) return api('/cards?name=' + encodeURIComponent(q.trim()));
+  const [, words, number, total] = m, want = numberKey(number);
+  const digits = number.match(/\d+/)[0], letters = number.slice(0, number.indexOf(digits)).toUpperCase(), tail = number.slice(letters.length + digits.length);
+  const forms = [...new Set([digits, String(+digits), digits.padStart(2, '0'), digits.padStart(3, '0')].map(d => letters + d + tail))];
+  const [known, asked, sets] = await Promise.all([cardList(),
+    Promise.all(forms.map(n => api('/cards?localId=eq:' + encodeURIComponent(n)).catch(() => null))),
+    api('/sets').then(x => Array.isArray(x) ? x : []).catch(() => [])]);
+  const found = new Map();
+  for (const c of [...known, ...asked.flatMap(x => Array.isArray(x) ? x : [])])
+    if (numberKey(c.localId) === want && !String(c.image || '').includes('/tcgp/')) found.set(c.id, c);
+  if (!found.size && asked.every(x => !x) && !known.length) throw new Error('No connection');
+  const order = new Map(sets.map((s, i) => [s.id, i]));
+  const size = total ? +total.match(/\d+/)[0] : null;
+  const word = words.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const plainer = t => String(t).toLowerCase().replace(/[^a-z0-9]/g, '');
+  const cards = [...found.values()].map(c => {
+    const setId = c.id.slice(0, c.id.lastIndexOf('-')), set = sets.find(s => s.id === setId);
+    let rank = 0;
+    if (size && set?.cardCount) rank += set.cardCount.official === size ? 4 : set.cardCount.total === size ? 3 : 0;
+    if (word) rank += plainer(c.name).includes(word) ? 8 : plainer(setId) === word || plainer(set?.name || '').includes(word) ? 6 : 0;
+    return { ...c, setName: set?.name || setId, rank, age: order.get(setId) ?? -1 };
+  });
+  const top = Math.max(0, ...cards.map(c => c.rank));
+  const best = top ? cards.filter(c => c.rank === top) : cards;
+  return best.sort((a, b) => b.age - a.age);
 }
 
 async function sets(alive) {
@@ -849,8 +882,8 @@ async function scan(alive) {
       const text = sheet.querySelector('#num').value.trim(), hits = sheet.querySelector('#hits');
       if (!text) return;
       try {
-        cards = (await findCards(text)).slice(0, 30);
-        hits.innerHTML = cards.length ? `<div class="grid">${cards.map(c => `<button type="button" class="pick" data-pick="${esc(c.id)}">${c.image ? `<img alt="" src="${esc(art(c.image, 'low'))}">` : ''}${esc(c.name)} #${esc(c.localId)}</button>`).join('')}</div>` : '<p>No card with that number.</p>';
+        cards = (await findCards(text)).slice(0, 60);
+        hits.innerHTML = cards.length ? `<div class="grid">${cards.map(c => `<button type="button" class="pick" data-pick="${esc(c.id)}">${c.image ? `<img alt="" src="${esc(art(c.image, 'low'))}">` : ''}${esc(c.name)} #${esc(c.localId)}${c.setName ? `<span class="dim">${esc(c.setName)}</span>` : ''}</button>`).join('')}</div>` : '<p>No card found. Try the number alone, or the name.</p>';
       } catch { hits.innerHTML = '<p>The card database could not be reached.</p>'; }
     };
     sheet.onclick = ev => {
@@ -859,7 +892,7 @@ async function scan(alive) {
       const c = cards.find(x => x.id === b.dataset.pick);
       if (c) {
         sheet.hidden = true;
-        take([{ id: c.id, name: c.name, number: c.localId, image: c.image ? c.image.split('/en/')[1] : '', score: 1 }]);
+        take([{ id: c.id, name: c.name, number: c.localId, image: c.image ? c.image.split('/en/').pop() : '', score: 1 }]);
         if (scanMode === 'bulk') resume();
       } else if (b.dataset.act === 'back') close();
     };

@@ -263,3 +263,4 @@ main.scanning{height:calc(100dvh - 90px - env(safe-area-inset-bottom))}
 .cols3 .tile .count,.cols4 .tile .count{top:8px;right:8px;font-size:11px;padding:0 6px}
 .cols3 .tile .delmark,.cols4 .tile .delmark{top:8px;left:8px;font-size:10px;padding:1px 5px;max-width:calc(100% - 16px)}
 #pickbar{bottom:calc(92px + env(safe-area-inset-bottom))}
+.grid .dim,.pick .dim{display:block;font-size:10px}

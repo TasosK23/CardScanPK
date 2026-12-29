@@ -235,6 +235,8 @@ def main():
     # The app reads this tiny file every time it opens, to know whether anything changed.
     open('data/cards.ver', 'w').write(hashlib.sha256(blob + meta.encode()).hexdigest()[:16])
 
+    if '--no-tests' in sys.argv:
+        return
     # How good is it? Real card pictures, deliberately spoiled.
     ctypes.memmove(C.card_buffer(), blob, len(blob))
     C.prepare(len(kept))

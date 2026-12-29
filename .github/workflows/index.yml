@@ -4,7 +4,7 @@ on:
     - cron: '10 3 * * *'
   workflow_dispatch:
   push:
-    paths: ['matcher/match.c', 'tools/build_index.py', '.github/workflows/index.yml']
+    paths: ['matcher/match.c', 'tools/build_index.py', 'data/extra_images.json', '.github/workflows/index.yml']
 permissions:
   contents: write
 concurrency: card-index
@@ -16,9 +16,10 @@ jobs:
         with:
           ref: main   # always start from the newest index, so runs never collide
       - run: pip install pillow
-      - run: python3 tools/build_index.py
+      - run: python3 tools/build_index.py --no-tests
       - run: |
           git config user.name "price-bot"
           git config user.email "price-bot@users.noreply.github.com"
           git add data/cards.bin data/cards.json data/cards.ver
           git diff --cached --quiet || (git commit -m "Update card picture index" && git pull --rebase && git push)
+      - run: python3 tools/build_index.py
