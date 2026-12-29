@@ -1,0 +1,25 @@
+name: Update recognition index
+on:
+  schedule:
+    - cron: '40 4 * * *'     # after the card list has been refreshed
+  workflow_dispatch:
+  push:
+    paths: ['tools/neural.py', 'models/**', '.github/workflows/neural.yml']
+permissions:
+  contents: write
+concurrency: neural-index
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: pip install pillow numpy onnxruntime
+      - run: python3 tools/neural.py
+      - run: |
+          git config user.name "price-bot"
+          git config user.email "price-bot@users.noreply.github.com"
+          git add data/neural.bin data/neural.json data/neural.ver
+          git diff --cached --quiet || (git commit -m "Update recognition index" && git pull --rebase && git push)
+      - run: python3 tools/neural.py --test
