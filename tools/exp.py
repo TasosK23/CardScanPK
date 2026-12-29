@@ -136,7 +136,7 @@ def look_job(item):
     return found[0][0], bool(B.accepts(found[0][1], margin(found), outline))
 
 if __name__ == '__main__':
-    where = {c['id']: i for i, c in enumerate(cards)}
+    where = {c[0]: i for i, c in enumerate(cards)}
     fresh = random.Random(99).sample(range(len(cards)), 200)
     with ThreadPoolExecutor(8) as pool:
         pics = [(i, p) for i, p in zip(fresh, pool.map(B.picture, [{'image': url(cards[i])} for i in fresh])) if p]
