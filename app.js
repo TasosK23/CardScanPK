@@ -200,7 +200,7 @@ function home() {
   view.innerHTML = `<h1>My collection</h1>
     <div class="banner"><div>Estimated value</div><div class="big" id="total"></div>
     <div>${count} card${count === 1 ? '' : 's'}${unpriced ? ` (${unpriced} without a price)` : ''}</div></div>
-    ${points.length > 1 ? `<div class="box"><div class="dim" id="point">Value over time. Touch the chart.</div><svg id="chart" viewBox="0 0 300 90" preserveAspectRatio="none"><polyline fill="none" stroke="#38d9c5" stroke-width="3" points="${line}"/></svg></div>` : ''}
+    ${points.length > 1 ? `<div class="box"><div class="dim" id="point">Value over time</div><svg id="chart" viewBox="0 0 300 90" preserveAspectRatio="none"><polyline fill="none" stroke="#38d9c5" stroke-width="3" points="${line}"/></svg></div>` : ''}
     ${state.cards.length ? `<h2>Most valuable</h2>${best.map(entryRow).join('')}<h2>Recently added</h2>${recent.map(entryRow).join('')}`
       : '<a class="box" href="#/scan">No cards yet. Tap here to scan your first one.</a>'}`;
   countTo(document.getElementById('total'), total(state.cards));
@@ -225,7 +225,7 @@ function search() {
     try {
       const found = await findCards(lastQuery);
       out.innerHTML = found.length
-        ? `<div class="dim">${found.length} found${found.length > 60 ? ', showing 60. Add the number to narrow it.' : ''}</div><div class="grid">${found.slice(0, 60).map(c => gridCard(c)).join('')}</div>`
+        ? `<div class="dim">${found.length} found${found.length > 60 ? ', showing 60' : ''}</div><div class="grid">${found.slice(0, 60).map(c => gridCard(c)).join('')}</div>`
         : 'No cards found.';
     } catch { out.textContent = 'Could not reach the card database. Check your connection and try again.'; }
   };
@@ -262,7 +262,7 @@ async function setPage(alive, id) {
   const set = await api('/sets/' + encodeURIComponent(id));
   if (!alive()) return;
   const owned = new Set(state.cards.map(e => e.id));
-  view.innerHTML = `<h1>${esc(set.name)}</h1><div class="dim">${set.cards.filter(c => owned.has(c.id)).length} of ${set.cards.length} owned. Missing cards are faded.</div>
+  view.innerHTML = `<h1>${esc(set.name)}</h1><div class="dim">${set.cards.filter(c => owned.has(c.id)).length} of ${set.cards.length} owned</div>
     <div class="grid">${set.cards.map(c => gridCard(c, !owned.has(c.id))).join('')}</div>`;
 }
 
@@ -277,7 +277,7 @@ async function cardPage(alive, id) {
     <h1>${esc(card.name)} ${(card.types || []).map(t => `<span class="badge" style="background:${TYPE_HUES[t] || '#d6d3d1'}">${esc(t)}</span>`).join('')}</h1><div class="dim">${esc(card.set.name)} · #${esc(card.localId)} · ${esc(card.rarity || '')}</div>
     <label>Finish</label><div id="finishes"></div>
     <label>Condition</label><div id="conditions"></div>
-    <div class="box"><div class="dim">Estimated value of one copy</div><div class="big" id="value"></div><div class="dim" id="source"></div></div>
+    <div class="box"><div class="dim">Value per card</div><div class="big" id="value"></div><div class="dim" id="source"></div></div>
     <label for="qty">Quantity</label>${stepper(1)}
     <label>Save to</label><div id="folder"></div>
     <label></label><button class="main" id="add">Add to collection</button>
@@ -337,12 +337,12 @@ function entryPage(alive, uid) {
   if (!e) return location.hash = '#/collection';
   view.innerHTML = `${shot(e) ? `<img class="hero" draggable="false" alt="${esc(e.name)}" src="${esc(art(shot(e), 'high'))}">` : ''}
     <h1>${esc(e.name)}</h1><div class="dim">${esc(e.set)} · #${esc(e.number)} · ${esc(e.finish)} · ${esc(e.rarity)}</div>
-    <div class="box"><div class="dim">Estimated value of one copy</div><div class="big" id="value">${money(unit(e))}</div></div>
+    <div class="box"><div class="dim">Value per card</div><div class="big" id="value">${money(unit(e))}</div></div>
     <label>Condition</label><div id="cond"></div>
     <label for="qty">Quantity</label>${stepper(e.qty)}
     <label>Folder</label><div id="folder"></div>
-    <p><a class="box" href="#/card/${esc(e.id)}">View card, or add another finish</a></p>
-    <button id="remove">Remove from collection</button>`;
+    <p><a class="box" href="#/card/${esc(e.id)}">Add another finish</a></p>
+    <button id="remove">Delete</button>`;
   if (!shot(e) && !extras) loadExtras().then(() => { if (alive() && shot(e)) entryPage(alive, uid); });
   const cond = view.querySelector('#cond');
   cond.innerHTML = conditionPicker(e.condition);
@@ -365,10 +365,10 @@ function collection() {
   if (!['All', ''].includes(filters.folder) && !state.folders.includes(filters.folder)) filters.folder = 'All';
   view.innerHTML = `<h1>Collection</h1>
     ${chips('folder', [['All', 'All'], ['', 'No folder'], ...state.folders.map(f => [f, f])], filters.folder)}
-    <label for="text">Filter</label><input id="text" value="${esc(filters.text)}" placeholder="Name or set">
-    <label>Sort by</label>${chips('sort', Object.keys(SORTS).map(k => [k, k]), filters.sort)}
+    <input id="text" aria-label="Filter" value="${esc(filters.text)}" placeholder="Filter by name or set">
+    ${chips('sort', Object.keys(SORTS).map(k => [k, k]), filters.sort)}
     ${chips('dir', [['asc', '↑ Ascending'], ['desc', '↓ Descending']], filters.dir)}
-    <button type="button" id="pick">Select cards to delete</button>
+    <div class="row toolrow">${chips('grid', [['2', '▦ 2'], ['3', '▦ 3'], ['4', '▦ 4']], String(state.settings.grid || 2))}<button type="button" id="pick">Select</button></div>
     <div id="list"></div>
     <div id="pickbar" hidden><span id="picked"></span><button type="button" id="pickDelete" class="danger">Delete</button><button type="button" id="pickCancel">Cancel</button></div>
     <h2>Folders</h2><div class="row"><input id="newFolder" placeholder="New folder name"><button id="addFolder">Add folder</button></div>
@@ -392,8 +392,8 @@ function collection() {
   const draw = () => {
     const t = filters.text.toLowerCase();
     const list = state.cards.filter(e => (filters.folder === 'All' || e.folder === filters.folder) && (e.name + ' ' + e.set).toLowerCase().includes(t)).sort((a, b) => (filters.dir === 'asc' ? 1 : -1) * SORTS[filters.sort](a, b));
-    document.getElementById('list').innerHTML = `<div class="dim">${money(total(list))} in this view</div>` +
-      (list.length ? `<div class="tiles${picking ? ' picking' : ''}">${list.map(tile).join('')}</div>` : '<div class="dim">No cards here yet.</div>');
+    document.getElementById('list').innerHTML = `<div class="dim">${money(total(list))}</div>` +
+      (list.length ? `<div class="tiles cols${state.settings.grid || 2}${picking ? ' picking' : ''}">${list.map(tile).join('')}</div>` : '<div class="dim">No cards here yet.</div>');
     if (picking) view.querySelectorAll('.tile').forEach(el => mark(el, state.cards.find(x => x.uid === el.dataset.uid)));
     bar();
   };
@@ -422,6 +422,7 @@ function collection() {
     view.querySelectorAll('[data-group="dir"] button').forEach(b => b.classList.toggle('on', b.dataset.v === filters.dir));
     draw();
   });
+  onChips('grid', v => { state.settings.grid = +v; save(); draw(); });
   onChips('dir', v => { filters.dir = v; draw(); });
   view.querySelector('#pick').onclick = () => { if (!state.cards.length) return toast('No cards to delete'); picking = new Map(); draw(); };
   view.querySelector('#pickCancel').onclick = () => { picking = null; draw(); };
@@ -836,7 +837,7 @@ async function scan(alive) {
     const mode = ev.target.dataset.mode;
     if (!mode || mode === scanMode) return;
     scanMode = mode;
-    status(mode === 'bulk' ? 'Bulk: show cards one after another, then press Done.' : 'Show a card to the camera.');
+    status(mode === 'bulk' ? 'Show cards one by one, then press Done' : 'Show a card to the camera.');
     current = null; sheet.hidden = true; drawStrip(); resume();
   };
   $('keys').onclick = () => {
@@ -922,14 +923,13 @@ function settings() {
     <label>Price source</label>${chips('currency', [['eur', 'Cardmarket (€)'], ['usd', 'TCGplayer ($)']], s.currency)}
     <label>Default condition</label><div id="cond"></div>
     <label>Scanner camera</label><div id="cam" class="choices"></div>
-    <div class="dim">If scanning looks blurry, try another camera here.</div>
-    <h2>Condition percentages</h2><div class="dim">Share of the market price. These are estimates you can change.</div>
+    <h2>Condition % of market price</h2>
     ${CONDITIONS.map((c, i) => `<div class="row"><label class="grow" for="p${i}">${c}</label><input style="width:90px" id="p${i}" data-c="${c}" type="number" min="0" max="300" value="${s.percent[c]}"></div>`).join('')}
     <label></label><button id="reset">Reset percentages</button>
     <h2>App</h2><div class="dim">Version ${APP_VERSION}</div><button id="check">Check for updates</button>
     <h2>Prices</h2><button id="update">Update prices now</button>
     <h2>Backup</h2><button id="backup">Save backup file</button>
-    <label for="file">Restore from a backup file (replaces your collection)</label><input type="file" id="file" accept=".json">`;
+    <label for="file">Restore backup</label><input type="file" id="file" accept=".json">`;
   onChips('currency', v => { s.currency = v; save(); });
   const cond = view.querySelector('#cond');
   cond.innerHTML = conditionPicker(s.condition);

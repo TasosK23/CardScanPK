@@ -221,3 +221,45 @@ input[type=file]::file-selector-button{background:var(--panel);color:inherit;bor
 #pickbar button:disabled{opacity:.4}
 #list:has(.picking){padding-bottom:90px}
 .tile.marked .count{display:none}
+
+/* compact: more on each screen */
+body{font-size:14px;line-height:1.4}
+main{padding:12px 14px 106px}
+h1{font-size:19px;margin:2px 2px 10px}h2{margin:18px 2px 8px}
+.big{font-size:27px}.dim{font-size:12px}
+input,select,button{padding:8px 12px;border-radius:12px}
+input,select{min-height:42px}button{min-height:40px}
+.box{padding:12px;margin:8px 0;border-radius:15px}a.box.row{margin:8px 0}
+label{margin:10px 2px 4px}
+.banner{padding:16px;border-radius:18px}
+.chips{gap:6px}.chips button{padding:6px 12px;min-height:36px}
+nav{padding-top:4px;border-radius:22px 22px 0 0}
+nav a{min-height:58px;gap:2px;font-size:11px}
+nav a span{width:44px;height:34px;border-radius:12px}nav a svg{width:25px;height:25px}
+nav a.t-scan span{width:58px;height:58px;margin-top:-26px}nav a.t-scan svg{width:30px;height:30px}
+main.scanning{height:calc(100dvh - 90px - env(safe-area-inset-bottom))}
+#toast{bottom:96px}
+.hero{width:52%;max-width:230px}
+.line{padding:10px;margin-bottom:8px}.line img,.line>span:first-child{width:46px}
+.choices{gap:6px}.choices button{min-height:38px;padding:6px 10px;font-size:13px}
+.sheet{padding:14px 12px 10px;gap:8px}.sheet .big{font-size:25px}
+.sheet .foot button{min-height:46px}
+
+/* collection grid sizes */
+[data-group="dir"]{margin-top:6px}
+.toolrow{justify-content:space-between;margin-top:8px}
+#pick{width:auto;margin:0;flex:none}
+.tiles{gap:10px;margin-top:8px}
+.tile{padding:8px;gap:6px;border-radius:14px}
+.tile a{font-size:12px;gap:2px}
+.tile img,.tile .ph{margin-bottom:3px}
+.tile button{min-height:34px;font-size:12px}
+.tiles.cols3{grid-template-columns:repeat(3,1fr);gap:8px}
+.tiles.cols4{grid-template-columns:repeat(4,1fr);gap:6px}
+.cols3 .tile,.cols4 .tile{padding:5px;gap:0;border-radius:11px;min-width:0}
+.cols3 .tile a,.cols4 .tile a{font-size:11px;min-width:0;text-align:center}
+.cols3 .tile a b:first-of-type{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.cols3 .tile .dim,.cols4 .tile .dim,.cols4 .tile a b:first-of-type,.cols3 .tile button,.cols4 .tile button{display:none}
+.cols3 .tile .count,.cols4 .tile .count{top:8px;right:8px;font-size:11px;padding:0 6px}
+.cols3 .tile .delmark,.cols4 .tile .delmark{top:8px;left:8px;font-size:10px;padding:1px 5px;max-width:calc(100% - 16px)}
+#pickbar{bottom:calc(92px + env(safe-area-inset-bottom))}

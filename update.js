@@ -1,6 +1,6 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.29.23';
-const WHATS_NEW = 'Sort up or down, and delete several cards at once by tapping them.';
+const APP_VERSION = '2026.12.29.24';
+const WHATS_NEW = 'Choose 2, 3 or 4 cards per row, sort up or down, delete many at once, and a more compact look.';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {
