@@ -289,3 +289,7 @@ main.scanning{height:calc(100dvh - 90px - env(safe-area-inset-bottom))}
 
 /* links read like the text around them */
 a[href^="https://"]{color:inherit;text-decoration:underline;text-underline-offset:2px}
+
+/* ungraded / PSA graded */
+.gradetype{margin-bottom:6px}
+.grades{display:grid;grid-template-columns:repeat(5,1fr)}

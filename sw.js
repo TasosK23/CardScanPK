@@ -1,6 +1,6 @@
 // Network first for the app's own files, cached copy when offline. Card data is kept separately.
-const CACHE = 'cardscannerpk-v42';
-const FILES = ['./', 'index.html', 'style.css', 'prices.js', 'app.js', 'update.js', 'scan.js', 'numread.js', 'neural-worker.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'cardscannerpk-v43';
+const FILES = ['./', 'index.html', 'style.css', 'prices.js', 'psa.js', 'app.js', 'update.js', 'scan.js', 'numread.js', 'neural-worker.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 // These two headers let the recognition networks use several processor cores, which makes scanning

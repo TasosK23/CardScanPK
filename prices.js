@@ -13,7 +13,7 @@ function finishesOf(card) {
     return detailed.map((v, i) => {
       const extra = [v.subtype, ...(v.stamp || []), v.size === 'standard' ? null : v.size, v.foil].filter(Boolean);
       const label = [FINISH_NAMES[v.type] || words(v.type), ...extra.map(words)].join(', ');
-      return { key: v.variantId || 'v' + i, label, type: v.type, special: extra.length > 0, pricing: v.pricing,
+      return { key: v.variantId || 'v' + i, label, type: v.type, special: extra.length > 0, pricing: v.pricing, tcg: v.thirdParty && v.thirdParty.tcgplayer,
         product: v.thirdParty && v.thirdParty.cardmarket };
     });
   }

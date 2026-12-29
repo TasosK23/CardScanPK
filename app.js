@@ -34,7 +34,7 @@ function save() {
 // ---------- values ----------
 const cur = () => state.settings.currency;
 const money = n => n == null ? 'No price' : (cur() === 'eur' ? '€' : '$') + n.toFixed(2);
-const unit = (e, c = cur()) => estimate(e.price[c], e.condition, state.settings.percent);
+const unit = (e, c = cur()) => e.grade ? psaPrice(e.tcg, e.grade, c) : estimate(e.price[c], e.condition, state.settings.percent);
 const total = (list, c = cur()) => list.reduce((sum, e) => sum + (unit(e, c) || 0) * e.qty, 0);
 function snapshot() {
   const point = { date: today(), eur: total(state.cards, 'eur'), usd: total(state.cards, 'usd') };
@@ -83,6 +83,7 @@ async function refresh(force) {
       }
     } catch { failed++; }
   }
+  for (const id of new Set(state.cards.filter(e => e.grade).map(e => e.tcg))) await loadPsa(id);
   if (stale.length) save();
   return failed;
 }
@@ -150,7 +151,7 @@ function popup(title, text, buttons) {
 }
 // Takes one copy, or all copies, of a saved card out of the collection. True if something was removed.
 async function removeEntry(e) {
-  const answer = await popup('Delete card?', `${e.name} #${e.number} · ${e.finish} · ${e.condition}`,
+  const answer = await popup('Delete card?', `${e.name} #${e.number} · ${e.finish} · ${grading(e)}`,
     e.qty > 1 ? [['one', 'Delete 1 copy', 'danger'], ['all', `Delete all ${e.qty} copies`, 'danger']] : [['all', 'Delete', 'danger']]);
   if (!answer) return false;
   if (answer === 'one') e.qty--; else state.cards = state.cards.filter(x => x !== e);
@@ -166,12 +167,12 @@ function shot(e) {
 }
 const tile = e => `<div class="tile" data-uid="${esc(e.uid)}"><span class="delmark"></span><a href="#/entry/${esc(e.uid)}">${shot(e) ? `<img loading="lazy" alt="${esc(e.name)}" src="${esc(art(shot(e), 'low'))}">` : '<div class="ph"></div>'}
   ${e.qty > 1 ? `<span class="count">×${e.qty}</span>` : ''}<b>${esc(e.name)}</b>
-  <span class="dim">${esc(e.set)} · ${esc(e.number)}<br>${esc(e.finish)} · ${esc(e.condition)}</span>
+  <span class="dim">${esc(e.set)} · ${esc(e.number)}<br>${esc(e.finish)} · ${esc(grading(e))}</span>
   <b>${money(unit(e) == null ? null : unit(e) * e.qty)}</b></a>
   <button type="button" data-del="${esc(e.uid)}">Delete</button></div>`;
 const thumb = image => image ? `<img class="thumb" loading="lazy" alt="" src="${esc(art(image, 'low'))}">` : '<span class="thumb"></span>';
 const entryRow = e => `<a class="box row" href="#/entry/${esc(e.uid)}">${thumb(shot(e))}
-  <span class="grow"><b>${esc(e.name)}</b><br><span class="dim">${esc(e.set)} · ${esc(e.number)}<br>${esc(e.finish)} · ${esc(e.condition)} · ×${e.qty}</span></span>
+  <span class="grow"><b>${esc(e.name)}</b><br><span class="dim">${esc(e.set)} · ${esc(e.number)}<br>${esc(e.finish)} · ${esc(grading(e))} · ×${e.qty}</span></span>
   <b>${money(unit(e) == null ? null : unit(e) * e.qty)}</b></a>`;
 const gridCard = (c, missing) => `<a href="#/card/${esc(c.id)}" class="${missing ? 'missing' : ''}">
   ${c.image ? `<img loading="lazy" alt="" src="${esc(art(c.image, 'low'))}">` : '<div class="ph"></div>'}${esc(c.name)} #${esc(c.localId)}${c.setName ? `<span class="dim">${esc(c.setName)}</span>` : ''}</a>`;
@@ -196,7 +197,7 @@ function home() {
   const best = [...state.cards].sort((a, b) => (unit(b) || 0) - (unit(a) || 0)).slice(0, 3);
   const recent = [...state.cards].sort((a, b) => b.added - a.added).slice(0, 3);
   const count = state.cards.reduce((n, e) => n + e.qty, 0);
-  const unpriced = state.cards.filter(e => e.price[cur()] == null).length;
+  const unpriced = state.cards.filter(e => unit(e) == null).length;
   view.innerHTML = `<h1>My collection</h1>
     <div class="banner"><div class="row"><span class="grow">Estimated value</span><button type="button" id="eye">${state.settings.hideValue ? 'Show' : 'Hide'}</button></div><div class="big" id="total"></div>
     <div>${count} card${count === 1 ? '' : 's'}${unpriced ? ` (${unpriced} without a price)` : ''}</div></div>
@@ -308,7 +309,7 @@ async function cardPage(alive, id) {
   const [card] = await Promise.all([api('/cards/' + encodeURIComponent(id)), loadExtras()]);
   if (!alive()) return;
   const finishes = allFinishes(card);
-  const pick = { finish: finishes[0].key, condition: state.settings.condition };
+  const pick = { finish: finishes[0].key, condition: state.settings.condition, grade: '' };
   view.innerHTML = `${card.image ? `<img class="hero" draggable="false" alt="${esc(card.name)}" src="${esc(art(card.image, 'high'))}">` : ''}
     <h1>${esc(card.name)} ${(card.types || []).map(t => `<span class="badge" style="background:${TYPE_HUES[t] || '#d6d3d1'}">${esc(t)}</span>`).join('')}</h1><div class="dim">${esc(card.set.name)} · #${esc(card.localId)} · ${esc(card.rarity || '')}</div>
     <label>Finish</label><div id="finishes"></div>
@@ -324,6 +325,15 @@ async function cardPage(alive, id) {
   const chosen = () => finishes.find(f => f.key === pick.finish);
   const show = () => {
     const value = document.getElementById('value');
+    if (!value) return;
+    if (pick.grade) {
+      const id = productOf(card, chosen());
+      countTo(value, psaPrice(id, pick.grade, cur()));
+      value.style.color = '';
+      document.getElementById('source').textContent = psaNote(id, pick.grade);
+      loadPsa(id).then(changed => { if (changed && alive()) show(); });
+      return;
+    }
     countTo(value, estimate(basePrice(card, chosen(), cur(), state.rate), pick.condition, state.settings.percent));
     document.getElementById('source').textContent = chosen().extra
       ? `TCGplayer US price, ${extras.updated}${cur() === 'eur' ? ', converted to euros' : ''}`
@@ -334,10 +344,10 @@ async function cardPage(alive, id) {
   folderPicker(view.querySelector('#folder'), folder, v => { folder = v; });
   const drawChoices = () => {
     view.querySelector('#finishes').innerHTML = finishPicker(finishes, chosen());
-    view.querySelector('#conditions').innerHTML = conditionPicker(pick.condition);
+    view.querySelector('#conditions').innerHTML = gradePicker(pick);
   };
   view.querySelector('#finishes').onclick = ev => { const b = ev.target.closest('button'); if (b) { pick.finish = b.dataset.finish; drawChoices(); show(); } };
-  view.querySelector('#conditions').onclick = ev => { const b = ev.target.closest('button'); if (b) { pick.condition = b.dataset.cond; drawChoices(); show(); } };
+  view.querySelector('#conditions').onclick = ev => { const b = ev.target.closest('button'); if (!b) return; if (b.dataset.grade != null) { pick.grade = b.dataset.grade; psaFailed.clear(); } else pick.condition = b.dataset.cond; drawChoices(); show(); };
   drawChoices();
   show();
   document.getElementById('add').onclick = () => {
@@ -345,7 +355,7 @@ async function cardPage(alive, id) {
     const label = finish.label;
     const qty = Math.min(999, Math.max(1, Math.floor(+document.getElementById('qty').value) || 1));
     state.settings.folder = folder;
-    addEntry(card, finish, pick.condition, qty, folder);
+    addEntry(card, finish, pick.condition, qty, folder, '', pick.grade);
     save();
     buzz(40);
     toast('Added');
@@ -359,12 +369,12 @@ async function cardPage(alive, id) {
   };
 }
 
-function addEntry(card, finish, condition, qty, folder, fallback = '') {
-  const same = state.cards.find(e => e.id === card.id && e.finish === finish.label && e.condition === condition && e.folder === folder);
+function addEntry(card, finish, condition, qty, folder, fallback = '', grade = '') {
+  const same = state.cards.find(e => e.id === card.id && e.finish === finish.label && grading(e) === grading({ grade, condition }) && e.folder === folder);
   if (same) same.qty += qty;
   else state.cards.push({ uid: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), id: card.id, name: card.name,
     set: card.set.name, setId: card.set.id, number: card.localId, rarity: card.rarity || '', image: card.image || fallback,
-    finishKey: finish.key, finish: finish.label, condition, language: 'English',
+    finishKey: finish.key, finish: finish.label, condition, grade, tcg: productOf(card, finish), language: 'English',
     qty, folder, added: Date.now(), checked: Date.now(), price: prices(card, finish) });
 }
 
@@ -373,7 +383,7 @@ function entryPage(alive, uid) {
   if (!e) return location.hash = '#/collection';
   view.innerHTML = `${shot(e) ? `<img class="hero" draggable="false" alt="${esc(e.name)}" src="${esc(art(shot(e), 'high'))}">` : ''}
     <h1>${esc(e.name)}</h1><div class="dim">${esc(e.set)} · #${esc(e.number)} · ${esc(e.finish)} · ${esc(e.rarity)}</div>
-    <div class="box"><div class="dim">Value per card</div><div class="big" id="value">${money(unit(e))}</div></div>
+    <div class="box"><div class="dim">Value per card</div><div class="big" id="value">${money(unit(e))}</div><div class="dim" id="source"></div></div>
     <label>Condition</label><div id="cond"></div>
     <label for="qty">Quantity</label>${stepper(e.qty)}
     <label>Folder</label><div id="folder"></div>
@@ -381,8 +391,28 @@ function entryPage(alive, uid) {
     <button id="remove">Delete</button>`;
   if (!shot(e) && !extras) loadExtras().then(() => { if (alive() && shot(e)) entryPage(alive, uid); });
   const cond = view.querySelector('#cond');
-  cond.innerHTML = conditionPicker(e.condition);
-  cond.onclick = ev => { const b = ev.target.closest('button'); if (b) { e.condition = b.dataset.cond; save(); cond.innerHTML = conditionPicker(e.condition); document.getElementById('value').textContent = money(unit(e)); } };
+  const showGrade = () => {
+    if (!cond.isConnected) return;
+    cond.innerHTML = gradePicker(e);
+    document.getElementById('value').textContent = money(unit(e));
+    document.getElementById('source').textContent = e.grade ? psaNote(e.tcg, e.grade) : '';
+    if (e.grade) loadPsa(e.tcg).then(changed => { if (changed) showGrade(); });
+  };
+  cond.onclick = async ev => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    if (b.dataset.grade != null) {
+      e.grade = b.dataset.grade; psaFailed.clear();
+      if (e.grade && !e.tcg) {   // saved before graded prices existed
+        try {
+          const [card] = await Promise.all([api('/cards/' + encodeURIComponent(e.id)), loadExtras()]);
+          e.tcg = productOf(card, allFinishes(card).find(f => f.key === e.finishKey || f.label === e.finish));
+        } catch { toast('Could not load this card'); }
+      }
+    } else e.condition = b.dataset.cond;
+    save(); showGrade();
+  };
+  showGrade();
   view.querySelector('#qty').onchange = ev => { e.qty = Math.min(999, Math.max(1, Math.floor(+ev.target.value) || 1)); ev.target.value = e.qty; save(); };
   folderPicker(view.querySelector('#folder'), e.folder, v => { e.folder = v; save(); });
   onStepper();
@@ -485,8 +515,8 @@ function collection() {
     save(); collection();
   };
   view.querySelector('#csv').onclick = () => {
-    const head = ['Name', 'Set', 'Number', 'Rarity', 'Finish', 'Condition', 'Language', 'Quantity', 'Folder', 'Value EUR', 'Value USD'];
-    const rows = state.cards.map(e => [e.name, e.set, e.number, e.rarity, e.finish, e.condition, e.language, e.qty, e.folder,
+    const head = ['Name', 'Set', 'Number', 'Rarity', 'Finish', 'Condition / grade', 'Language', 'Quantity', 'Folder', 'Value EUR', 'Value USD'];
+    const rows = state.cards.map(e => [e.name, e.set, e.number, e.rarity, e.finish, grading(e), e.language, e.qty, e.folder,
       unit(e, 'eur')?.toFixed(2), unit(e, 'usd')?.toFixed(2)]);
     download('cards.csv', [head, ...rows].map(r => r.map(csvCell).join(',')).join('\n'), 'text/csv');
   };
@@ -608,7 +638,7 @@ function finishPicker(finishes, chosen) {
 }
 const conditionPicker = chosen => `<div class="choices conditions">${CONDITIONS.map(c =>
   `<button type="button" data-cond="${esc(c)}" class="${c === chosen ? 'on' : ''}" style="--hue:${HUES[c]}">${esc(c)}</button>`).join('')}</div>`;
-const worth = item => item.card ? estimate(basePrice(item.card, item.finish, cur(), state.rate), item.condition, state.settings.percent) : null;
+const worth = item => item.card && item.grade ? psaPrice(productOf(item.card, item.finish), item.grade, cur()) : item.card ? estimate(basePrice(item.card, item.finish, cur(), state.rate), item.condition, state.settings.percent) : null;
 
 async function fill(item) {
   try {
@@ -617,7 +647,7 @@ async function fill(item) {
   } catch { item.failed = true; }
 }
 const makeItem = best => ({ id: best.id, name: best.name, number: best.number, image: best.image || '',
-  condition: state.settings.condition, qty: 1, others: [] });
+  condition: state.settings.condition, grade: '', qty: 1, others: [] });
 
 // Camera: the main back camera at high resolution, continuous focus, never zoomed.
 async function openCamera() {
@@ -692,24 +722,26 @@ async function scan(alive) {
           <div class="grow"><b>${esc(item.name)}</b><div class="dim">${item.card ? esc(item.card.set.name) + ' · ' : ''}#${esc(item.number)}</div>
             <div class="big">${item.card ? money(value) : '…'}</div>
             ${item.others.length ? `<button type="button" class="link${item.twins ? ' warn' : ''}" data-act="wrong">${item.twins ? 'Same art in other sets. Check the number' : 'Wrong card?'}</button>` : ''}</div></div>
-        <div class="body">${item.finishes ? `<div class="sub">Finish</div>${finishPicker(item.finishes, item.finish)}<div class="sub">Condition</div>${conditionPicker(item.condition)}`
+        <div class="body">${item.finishes ? `<div class="sub">Finish</div>${finishPicker(item.finishes, item.finish)}<div class="sub">Condition</div>${gradePicker(item)}${item.grade ? `<div class="dim">${esc(psaNote(productOf(item.card, item.finish), item.grade))}</div>` : ''}`
           : item.failed ? '<p>Could not load this card. Check your connection.</p><button type="button" data-act="retry">Try again</button>' : '<p class="center">Loading…</p>'}
           ${item.finishes ? '<div class="sub">Save to</div><div id="where"></div>' : ''}</div>
         <div class="foot"><button type="button" data-act="skip">Skip</button><button type="button" class="main" data-act="add" ${item.finishes ? '' : 'disabled'}>Add to collection</button></div>`;
       const where = sheet.querySelector('#where');
       if (where) folderPicker(where, folder, v => { folder = v; });
       sheet.onclick = onClick;
+      if (item.grade && item.card) loadPsa(productOf(item.card, item.finish)).then(changed => { if (changed) draw(); });
     };
     const onClick = ev => {
       const b = ev.target.closest('button');
       if (!b || b.closest('#where')) return;
       if (b.dataset.finish) { item.finish = item.finishes.find(f => f.key === b.dataset.finish); buzz(15); }
       else if (b.dataset.cond) { item.condition = b.dataset.cond; buzz(15); }
+      else if (b.dataset.grade != null) { item.grade = b.dataset.grade; psaFailed.clear(); buzz(15); }
       else if (b.dataset.act === 'retry') { item.failed = false; fill(item).then(draw); }
       else if (b.dataset.act === 'skip') return close();
       else if (b.dataset.act === 'wrong') return wrong(item, fromList);
       else if (b.dataset.act === 'add') {
-        addEntry(item.card, item.finish, item.condition, item.qty, folder, picture(item.image));
+        addEntry(item.card, item.finish, item.condition, item.qty, folder, picture(item.image), item.grade);
         state.settings.folder = folder;
         save(); buzz(40); toast(folder ? `Added to ${folder}` : 'Added');
         return close();
@@ -747,7 +779,7 @@ async function scan(alive) {
           <div class="grow"><b>${esc(x.name)}</b><div class="dim">${x.card ? esc(x.card.set.name) + ' · ' : ''}#${esc(x.number)}</div>
             ${x.twins ? '<div class="warn">check set</div>' : ''}<b>${x.card ? money(worth(x)) : ''}</b></div>
           <div class="pilebtns"><button type="button" data-act="drop">Remove</button>${x.others.length ? '<button type="button" data-act="wrong">Wrong card?</button>' : ''}</div></div>
-        ${x.finishes ? finishPicker(x.finishes, x.finish) + conditionPicker(x.condition)
+        ${x.finishes ? finishPicker(x.finishes, x.finish) + gradePicker(x) + (x.grade ? `<div class="dim">${esc(psaNote(productOf(x.card, x.finish), x.grade))}</div>` : '')
           : x.failed ? '<button type="button" data-act="retry">Could not load. Try again</button>' : '<div class="dim">Loading…</div>'}</div>`).join('')}</div>
       <div class="sub">Store in</div><div id="where"></div>
       <div class="foot"><button type="button" data-act="more">Scan more</button><button type="button" class="main" data-act="store" ${loading.length ? 'disabled' : ''}>Add ${scanned.length} to collection</button></div>`);
@@ -759,13 +791,14 @@ async function scan(alive) {
       const item = scanned[+b.closest('[data-row]')?.dataset.row];
       if (b.dataset.finish) { item.finish = item.finishes.find(f => f.key === b.dataset.finish); buzz(15); review(); }
       else if (b.dataset.cond) { item.condition = b.dataset.cond; buzz(15); review(); }
+      else if (b.dataset.grade != null) { item.grade = b.dataset.grade; psaFailed.clear(); buzz(15); review(); }
       else if (b.dataset.act === 'retry') { item.failed = false; fill(item).then(refreshPile); review(); }
       else if (b.dataset.act === 'drop') { scanned.splice(scanned.indexOf(item), 1); scanned.length ? review() : close(); }
       else if (b.dataset.act === 'wrong') wrong(item, true);
       else if (b.dataset.act === 'more') close();
       else if (b.dataset.act === 'store') {
         const good = scanned.filter(x => x.card);
-        good.forEach(x => addEntry(x.card, x.finish, x.condition, x.qty, pileFolder, picture(x.image)));
+        good.forEach(x => addEntry(x.card, x.finish, x.condition, x.qty, pileFolder, picture(x.image), x.grade));
         scanned = scanned.filter(x => !x.card);
         state.settings.folder = pileFolder;
         save(); buzz(40); toast(`${good.length} added${pileFolder ? ' to ' + pileFolder : ''}`);
@@ -773,6 +806,7 @@ async function scan(alive) {
         scanned.length ? review() : close();
       }
     };
+    scanned.filter(x => x.grade && x.card).forEach(x => loadPsa(productOf(x.card, x.finish)).then(changed => { if (changed) refreshPile(); }));
     // show prices and finishes as late cards arrive
     if (loading.length) Promise.all(loading.map(fill)).then(refreshPile);
   }
@@ -1048,6 +1082,8 @@ function settings() {
   view.innerHTML = `<h1>Settings</h1>
     <label>Price source</label>${chips('currency', [['eur', 'Cardmarket (€)'], ['usd', 'TCGplayer ($)']], s.currency)}
     <label>Default condition</label><div id="cond"></div>
+    <label for="psakey">PSA price key</label><input id="psakey" type="password" autocomplete="off" value="${esc(s.psaKey || '')}" placeholder="Paste your free key">
+    <div class="dim">Only needed for graded cards. Free at <a href="https://www.pokemonpricetracker.com/">pokemonpricetracker.com</a>. It stays on this phone.</div>
     <label>Scanner camera</label><div id="cam" class="choices"></div>
     <h2>Condition % of market price</h2>
     ${CONDITIONS.map((c, i) => `<div class="row"><label class="grow" for="p${i}">${c}</label><input style="width:90px" id="p${i}" data-c="${c}" type="number" min="0" max="300" value="${s.percent[c]}"></div>`).join('')}
@@ -1057,6 +1093,7 @@ function settings() {
     <h2>Backup</h2><button id="backup">Save backup file</button>
     <label for="file">Restore backup</label><input type="file" id="file" accept=".json">
     <h2>Credits</h2><div class="dim">Card recognition: models from <a href="https://github.com/HanClinto/CollectorVision">CollectorVision</a> (AGPL-3.0). <a href="https://github.com/TasosK23/CardScanPK">This app's source code</a>.</div>`;
+  view.querySelector('#psakey').onchange = ev => { s.psaKey = ev.target.value.trim(); psaFailed.clear(); save(); toast(s.psaKey ? 'Key saved' : 'Key removed'); };
   onChips('currency', v => { s.currency = v; save(); });
   const cond = view.querySelector('#cond');
   cond.innerHTML = conditionPicker(s.condition);
@@ -1077,14 +1114,17 @@ function settings() {
   view.querySelector('#reset').onclick = () => { s.percent = { ...DEFAULT_PERCENT }; save(); settings(); };
   view.querySelector('#check').onclick = () => checkUpdate(true);
   view.querySelector('#update').onclick = async () => { toast('Updating…'); const failed = await refresh(true); toast(failed ? `${failed} could not update` : 'Prices updated'); };
-  view.querySelector('#backup').onclick = () => download('cardscannerpk-backup.json', JSON.stringify(state), 'application/json');
+  view.querySelector('#backup').onclick = () => download('cardscannerpk-backup.json', JSON.stringify(state, (k, v) => k === 'psaKey' ? undefined : v), 'application/json');
   view.querySelector('#file').onchange = async ev => {
     try {
       const data = JSON.parse(await ev.target.files[0].text());
       if (!validBackup(data)) throw new Error();
       if (!await popup('Restore backup?', 'Your current collection will be replaced with the one in this file.', [['yes', 'Replace', 'danger']])) return;
-      data.cards.forEach(e => { e.uid = String(e.uid); e.qty = Math.max(1, Math.floor(e.qty)); });
+      const psaKey = s.psaKey;
+      data.cards.forEach(e => { e.uid = String(e.uid); e.grade = /^([1-9]|10)$/.test(e.grade) ? String(e.grade) : ''; e.tcg = String(e.tcg || '').replace(/\D/g, ''); e.qty = Math.max(1, Math.floor(e.qty)); });
       state = { ...blank(), ...data, settings: { ...blank().settings, ...data.settings, percent: { ...DEFAULT_PERCENT, ...data.settings.percent } } };
+      if (psaKey) state.settings.psaKey = psaKey;
+      delete state.psa;
       save(); toast('Restored'); settings();
     } catch { toast('That is not a valid backup'); }
   };
