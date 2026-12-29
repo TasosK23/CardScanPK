@@ -1,6 +1,6 @@
 // Network first for the app's own files, cached copy when offline. Card data is never cached here.
-const CACHE = 'cardscannerpk-v35';
-const FILES = ['./', 'index.html', 'style.css', 'prices.js', 'app.js', 'update.js', 'scan.js', 'matcher-worker.js', 'matcher.wasm', 'manifest.json', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'cardscannerpk-v36';
+const FILES = ['./', 'index.html', 'style.css', 'prices.js', 'app.js', 'update.js', 'scan.js', 'numread.js', 'matcher-worker.js', 'matcher.wasm', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {

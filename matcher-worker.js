@@ -58,7 +58,8 @@ onmessage = async ({ data }) => {
   await ready;
   if (!cards) return;
   if (data.refresh) { await update().catch(() => {}); postMessage({ refreshed: true }); return; }
-  const { pixels, job, turn = 0 } = data;
+  const { pixels, job, turn = 0, thorough = true } = data;
+  c.set_effort(thorough ? 1 : 0);
   const wide = data.width, high = data.height;
   new Uint8Array(c.memory.buffer, c.raw_buffer(), pixels.length).set(pixels);
   // The card may be sideways, upside down or slanted: make an upright copy, one way per turn.

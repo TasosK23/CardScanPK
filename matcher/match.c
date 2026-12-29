@@ -183,6 +183,15 @@ static float by_pieces(const int8_t *a, const int8_t *b) {
     return sum / kept;
 }
 
+/* How hard one look tries. Fewer tries make every scan quicker; these keep the accuracy of trying them all. */
+int quick_tries = 15, fine_scales = 8, fine_reach = 3, shortlist = 200;
+float scale_from = 0.86f, scale_step = 0.04f, shift_step = 0.022f;
+void set_effort(int thorough) {
+    quick_tries = thorough ? 15 : 7; fine_scales = thorough ? 8 : 6; fine_reach = thorough ? 3 : 2;
+    shortlist = thorough ? 200 : 100; recheck = thorough ? 30 : 14;
+    scale_from = thorough ? 0.86f : 0.88f; scale_step = thorough ? 0.04f : 0.045f; shift_step = thorough ? 0.022f : 0.03f;
+}
+
 /* The card should be at (x,y,cw,ch); it is rarely exact, so nearby sizes and positions are tried too.
    First a quick pass over every card, then a careful pass over the best SHORTLIST. */
 void search(int n, int w, int h, float x, float y, float cw, float ch) {
@@ -191,9 +200,12 @@ void search(int n, int w, int h, float x, float y, float cw, float ch) {
     static const float quick_shift[5][2] = {{0, 0}, {-0.04f, 0}, {0.04f, 0}, {0, -0.04f}, {0, 0.04f}};
     static int8_t q[15][DIM];
     float qn[15];
+    int queries = 0;
     for (int s = 0; s < 3; s++)
         for (int t = 0; t < 5; t++) {
-            int k = s * 5 + t;
+            /* with fewer tries: every shift at the expected size, the other two sizes centred */
+            if (quick_tries < 15 && s != 1 && t != 0) continue;
+            int k = queries++;
             float nw = cw * quick_scale[s], nh = ch * quick_scale[s];
             describe(image, w, h, x + (cw - nw) / 2 + cw * quick_shift[t][0], y + (ch - nh) / 2 + ch * quick_shift[t][1], nw, nh, q[k]);
             flatten(q[k]);
@@ -206,26 +218,26 @@ void search(int n, int w, int h, float x, float y, float cw, float ch) {
     for (int i = 0; i < SHORTLIST; i++) { short_idx[i] = -1; short_score[i] = -2; }
     for (int c = 0; c < n; c++) {
         float best = -2;
-        for (int k = 0; k < 15; k++) {
+        for (int k = 0; k < queries; k++) {
             float v = dot(q[k], cards + c * DIM) / (qn[k] * norms[c]);
             if (v > best) best = v;
         }
-        keep(short_idx, short_score, SHORTLIST, c, best);
+        keep(short_idx, short_score, shortlist, c, best);
     }
 
     static float at_scale[SHORTLIST], at_x[SHORTLIST], at_y[SHORTLIST];
     for (int i = 0; i < SHORTLIST; i++) { fine[i] = short_score[i]; at_scale[i] = 1; at_x[i] = at_y[i] = 0; }
     static int8_t f[DIM];
-    for (int s = 0; s < 8; s++)
-        for (int a = -3; a <= 3; a++)
-            for (int b = -3; b <= 3; b++) {
-                float scale = 0.86f + 0.04f * s, nw = cw * scale, nh = ch * scale;
-                describe(image, w, h, x + (cw - nw) / 2 + cw * 0.022f * a, y + (ch - nh) / 2 + ch * 0.022f * b, nw, nh, f);
+    for (int s = 0; s < fine_scales; s++)
+        for (int a = -fine_reach; a <= fine_reach; a++)
+            for (int b = -fine_reach; b <= fine_reach; b++) {
+                float scale = scale_from + scale_step * s, nw = cw * scale, nh = ch * scale;
+                describe(image, w, h, x + (cw - nw) / 2 + cw * shift_step * a, y + (ch - nh) / 2 + ch * shift_step * b, nw, nh, f);
                 flatten(f);
                 float v2 = (float)dot(f, f), fn = root(v2 > 1 ? v2 : 1);
                 for (int i = 0; i < SHORTLIST && short_idx[i] >= 0; i++) {
                     float v = dot(f, cards + short_idx[i] * DIM) / (fn * norms[short_idx[i]]);
-                    if (v > fine[i]) { fine[i] = v; at_scale[i] = scale; at_x[i] = 0.022f * a; at_y[i] = 0.022f * b; }
+                    if (v > fine[i]) { fine[i] = v; at_scale[i] = scale; at_x[i] = shift_step * a; at_y[i] = shift_step * b; }
                 }
             }
 

@@ -554,7 +554,7 @@ function getMatcher() {
 
 // The whole camera frame (or photo) goes to the worker, which finds the card in it.
 // `turn` picks which way the picture is straightened before matching: cards need not be held upright.
-async function ask(worker, source, width, height, turn = 0) {
+async function ask(worker, source, width, height, turn = 0, thorough = true) {
   const scale = Math.sqrt(300000 / (width * height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
@@ -563,7 +563,7 @@ async function ask(worker, source, width, height, turn = 0) {
   const pixels = g.getImageData(0, 0, canvas.width, canvas.height).data;
   const job = ++jobs;
   const answer = new Promise(done => waiting.set(job, done));
-  worker.postMessage({ job, pixels, width: canvas.width, height: canvas.height, turn }, [pixels.buffer]);
+  worker.postMessage({ job, pixels, width: canvas.width, height: canvas.height, turn, thorough }, [pixels.buffer]);
   const { found, box, outline, solid } = await answer;
   // the box as fractions of the source picture
   return { found, outline, solid, box: box && [box[0] / canvas.width, box[1] / canvas.height, box[2] / canvas.width, box[3] / canvas.height] };
@@ -850,6 +850,26 @@ async function scan(alive) {
     let next = 0, hold = -1, seenAt = performance.now(), outlineAt = 0, unsureSince = performance.now();
     const since = (now, ms) => recent.filter(f => now - f.at < ms);
 
+    // The art is not coming through: read the printed number instead.
+    let reading = false;
+    const byNumber = async box => {
+      reading = true;
+      try {
+        const text = await readNumber(video, box);
+        if (!text || !alive() || mine !== scanRun) return;
+        const cards = (await findCards(text)).filter(c => c.rank > 0);   // the set size has to fit too
+        if (!cards.length || !alive() || mine !== scanRun) return;
+        const seen = new Set(recent.flatMap(f => f.maybe.map(c => c.id)));
+        const agreed = cards.filter(c => seen.has(c.id)), list = (agreed.length ? agreed : cards).slice(0, 3)
+          .map(c => ({ id: c.id, name: c.name, number: c.localId, image: c.image ? c.image.split('/en/').pop() : '', score: 1 }));
+        if (list.some(c => c.id === lastSeen)) return;
+        if (list.length === 1) { recent = []; offer([]); take(list); }
+        else { offer(list); offeredByNumber = performance.now(); }
+      } catch { /* no reader or no connection: the picture match carries on */ }
+      finally { reading = false; }
+    };
+    let offeredByNumber = 0;
+
     // one answer from one matcher
     const judge = (seen, turn) => {
       const now = performance.now(), { found, box } = seen, top = found[0];
@@ -880,16 +900,21 @@ async function scan(alive) {
       const likely = [...seenOften.values()].filter(x => x.times >= 3 && x.card.id !== lastSeen)
         .sort((a, b) => b.total - a.total).slice(0, 3).map(x => x.card);
       const card = since(now, 1500).some(f => f.card);                  // gone when the card leaves
+      if (!sure && card && box && !reading && now - unsureSince > 700) byNumber(box);
+      if (now - offeredByNumber < 4000) return;                          // leave the number's choices up
       if (card && likely.length && now - unsureSince > 1500) offer(likely);
       else if (sure || !card) offer([]);
     };
 
     const work = async (matcher, place) => {
+      let looks = 0;
       while (alive() && mine === scanRun) {
         if (video.videoWidth) {
           // one matcher stays with the way that last worked, the others try the next ways
-          const turn = place === 0 && hold >= 0 ? hold : next++ % TURNS;
-          const seen = await ask(matcher, video, video.videoWidth, video.videoHeight, turn);
+          const turn = place === 0 ? Math.max(0, hold) : next++ % TURNS; // most cards are held upright
+          // quick looks first; when a card stays unclear, every other look is the slower, careful one
+          const thorough = performance.now() - unsureSince > 900 && ++looks % 2 === 0;
+          const seen = await ask(matcher, video, video.videoWidth, video.videoHeight, turn, thorough);
           if (mine !== scanRun || !alive()) return;
           judge(seen, turn);
         }
@@ -977,6 +1002,7 @@ async function scan(alive) {
     if (!alive() || !camera) return;
     status('Show a card to the camera.');
     resume();
+    numberReader().catch(() => {}); // ready for the first card that needs it
   } catch { status('The scanner could not load. Check your connection, or use Number.'); }
 }
 
