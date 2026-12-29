@@ -1,6 +1,6 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.29.14';
-const WHATS_NEW = 'Better scanning with glare, flashlight, holo cards and sleeves. If unsure, it asks you to tap your card.';
+const APP_VERSION = '2026.12.29.15';
+const WHATS_NEW = 'The scanner no longer shows guessed cards unless you ask for them.';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {

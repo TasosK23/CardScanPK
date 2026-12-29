@@ -645,22 +645,31 @@ async function scan(alive) {
   }
   async function loop(worker) {
     const mine = ++scanRun;
-    let recent = [], away = 0, misses = 0, shown = '';
+    let recent = [], away = 0, misses = 0, closest = [], opened = false;
+    // Nothing is shown on its own: guesses appear only if the person asks for them.
     const guess = view.querySelector('#guess');
     const offer = list => {
-      const key = list.map(f => f.id).join();
-      if (key === shown) return;
-      shown = key;
+      if (opened && list.length) return;           // keep the open choices still while picking
+      opened = false;
+      closest = list;
       guess.hidden = !list.length;
-      guess.innerHTML = !list.length ? '' : `<div class="sub">Not sure. Tap your card</div><div class="options">${list.map(f => `<button type="button" data-id="${esc(f.id)}">
-        ${f.image ? `<img alt="" src="${esc(picture(f.image))}/low.webp">` : ''}<span>${esc(f.name)} #${esc(f.number)}</span></button>`).join('')}</div>`;
-      guess.onclick = ev => {
-        const b = ev.target.closest('button');
-        const pick = b && list.find(f => f.id === b.dataset.id);
-        if (!pick) return;
-        recent = []; offer([]);
-        take([{ ...pick, score: 1 }]);
-      };
+      guess.className = 'guess ask';
+      guess.innerHTML = list.length ? '<button type="button" data-act="show">Card not recognised? Show closest</button>' : '';
+    };
+    guess.onclick = ev => {
+      const b = ev.target.closest('button');
+      if (!b) return;
+      if (b.dataset.act === 'show') {
+        opened = true;
+        guess.className = 'guess';
+        guess.innerHTML = `<div class="sub">Tap your card</div><div class="options">${closest.map(f => `<button type="button" data-id="${esc(f.id)}">
+          ${f.image ? `<img alt="" src="${esc(picture(f.image))}/low.webp">` : ''}<span>${esc(f.name)} #${esc(f.number)}</span></button>`).join('')}</div>
+          <button type="button" data-act="none">None of these</button>`;
+        return;
+      }
+      const pick = closest.find(f => f.id === b.dataset.id);
+      recent = []; misses = 0; offer([]);
+      if (pick) take([{ ...pick, score: 1 }]);
     };
     offer([]);
     while (alive() && mine === scanRun) {
@@ -686,7 +695,7 @@ async function scan(alive) {
           }));
           const likely = [...seenOften.values()].filter(x => x.times >= 4 && x.card.id !== lastSeen)
             .sort((a, b) => b.total - a.total).slice(0, 3).map(x => x.card);
-          if (likely.length && misses >= 8) offer(likely);
+          if (likely.length && misses >= 12) offer(likely);
           else if (sure || !likely.length) offer([]);
         }
       }
