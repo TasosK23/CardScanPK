@@ -686,7 +686,6 @@ async function scan(alive) {
   // One screen for one card: picture, value, finish, condition and (single mode) folder.
   function editor(item, fromList) {
     current = fromList ? null : item;
-    const bulk = !fromList && scanMode === 'bulk'; // the folder is asked once, for the whole pile
     let folder = startFolder();
     const draw = () => {
       if (!alive() || sheet.hidden) return;
@@ -697,9 +696,8 @@ async function scan(alive) {
             ${item.others.length ? `<button type="button" class="link${item.twins ? ' warn' : ''}" data-act="wrong">${item.twins ? 'Same art in other sets. Check the number' : 'Wrong card?'}</button>` : ''}</div></div>
         <div class="body">${item.finishes ? `<div class="sub">Finish</div>${finishPicker(item.finishes, item.finish)}<div class="sub">Condition</div>${conditionPicker(item.condition)}`
           : item.failed ? '<p>Could not load this card. Check your connection.</p><button type="button" data-act="retry">Try again</button>' : '<p class="center">Loading…</p>'}
-          ${!fromList && !bulk && item.finishes ? '<div class="sub">Save to</div><div id="where"></div>' : ''}</div>
-        <div class="foot">${fromList ? '<button type="button" data-act="drop">Remove</button><button type="button" class="main" data-act="back">Done</button>'
-          : `<button type="button" data-act="skip">${bulk ? 'No' : 'Skip'}</button><button type="button" class="main" data-act="add" ${item.finishes ? '' : 'disabled'}>${bulk ? 'Yes, add' : 'Add to collection'}</button>`}</div>`;
+          ${item.finishes ? '<div class="sub">Save to</div><div id="where"></div>' : ''}</div>
+        <div class="foot"><button type="button" data-act="skip">Skip</button><button type="button" class="main" data-act="add" ${item.finishes ? '' : 'disabled'}>Add to collection</button></div>`;
       const where = sheet.querySelector('#where');
       if (where) folderPicker(where, folder, v => { folder = v; });
       sheet.onclick = onClick;
@@ -711,16 +709,8 @@ async function scan(alive) {
       else if (b.dataset.cond) { item.condition = b.dataset.cond; buzz(15); }
       else if (b.dataset.act === 'retry') { item.failed = false; fill(item).then(draw); }
       else if (b.dataset.act === 'skip') return close();
-      else if (b.dataset.act === 'back') return review();
-      else if (b.dataset.act === 'drop') { scanned.splice(scanned.indexOf(item), 1); return scanned.length ? review() : close(); }
       else if (b.dataset.act === 'wrong') return wrong(item, fromList);
-      else if (b.dataset.act === 'add' && bulk) {
-        scanned.unshift(item);
-        buzz(40);
-        finder.classList.add('hit'); setTimeout(() => finder.classList.remove('hit'), 450);
-        status(`${item.name} #${item.number} added. Next card.`);
-        return close();
-      } else if (b.dataset.act === 'add') {
+      else if (b.dataset.act === 'add') {
         addEntry(item.card, item.finish, item.condition, item.qty, folder, picture(item.image));
         state.settings.folder = folder;
         save(); buzz(40); toast(folder ? `Added to ${folder}` : 'Added');
@@ -741,42 +731,54 @@ async function scan(alive) {
       if (!b) return;
       const other = item.others.find(f => f.id === b.dataset.pick);
       if (other) Object.assign(item, { id: other.id, name: other.name, number: other.number, image: other.image || '', card: null, finishes: null, twins: false });
-      editor(item, fromList);
+      if (fromList) { fill(item); return review(); }
+      if (scanMode === 'bulk') confirmCard(item); else editor(item, false);
     };
   }
 
-  // Bulk mode: check the pile, choose where it goes, store it in one tap.
+  // Bulk mode, after Done: every card in one list, each with its own finish and condition.
+  let pileFolder = null;
   function review() {
-    let folder = startFolder();
+    const at = sheet.querySelector('#pile')?.scrollTop || 0;
+    pileFolder ??= startFolder();
     const sum = scanned.reduce((s, x) => s + (worth(x) || 0), 0);
     const loading = scanned.filter(x => !x.card && !x.failed);
-    open(`<div class="head"><div class="grow"><b>${scanned.length} card${scanned.length === 1 ? '' : 's'} scanned</b><div class="big">${money(sum)}</div></div></div>
-      <div class="body scroll">${scanned.map((x, i) => `<button type="button" class="line" data-row="${i}">
-        ${x.image ? `<img alt="" src="${esc(art(picture(x.image), 'low'))}">` : '<span></span>'}
-        <span class="grow"><b>${esc(x.name)}</b> <span class="dim">#${esc(x.number)}</span>${x.twins ? ' <span class="warn">check set</span>' : ''}
-          ${x.finish ? `<span class="what">${esc(finishParts(x.finish.label)[0])}</span><span class="dim">${esc([x.condition, finishParts(x.finish.label)[1]].filter(Boolean).join(' · '))}</span>`
-            : `<span class="dim what">${x.failed ? 'Not loaded, tap to retry' : 'Loading…'}</span>`}</span>
-        <b class="price">${x.card ? money(worth(x)) : ''}</b></button>`).join('')}</div>
+    open(`<div class="head"><div class="grow"><b>${scanned.length} card${scanned.length === 1 ? '' : 's'}</b> · <b>${money(sum)}</b></div></div>
+      <div class="body scroll" id="pile">${scanned.map((x, i) => `<div class="pilecard" data-row="${i}">
+        <div class="pilehead">${x.image ? `<img alt="${esc(x.name)}" src="${esc(art(picture(x.image), 'low'))}">` : '<span class="ph"></span>'}
+          <div class="grow"><b>${esc(x.name)}</b><div class="dim">${x.card ? esc(x.card.set.name) + ' · ' : ''}#${esc(x.number)}</div>
+            ${x.twins ? '<div class="warn">check set</div>' : ''}<b>${x.card ? money(worth(x)) : ''}</b></div>
+          <div class="pilebtns"><button type="button" data-act="drop">Remove</button>${x.others.length ? '<button type="button" data-act="wrong">Wrong card?</button>' : ''}</div></div>
+        ${x.finishes ? finishPicker(x.finishes, x.finish) + conditionPicker(x.condition)
+          : x.failed ? '<button type="button" data-act="retry">Could not load. Try again</button>' : '<div class="dim">Loading…</div>'}</div>`).join('')}</div>
       <div class="sub">Store in</div><div id="where"></div>
-      <div class="foot"><button type="button" data-act="more">Scan more</button><button type="button" class="main" data-act="store" ${loading.length ? 'disabled' : ''}>Store ${scanned.length}</button></div>`);
-    folderPicker(sheet.querySelector('#where'), folder, v => { folder = v; });
+      <div class="foot"><button type="button" data-act="more">Scan more</button><button type="button" class="main" data-act="store" ${loading.length ? 'disabled' : ''}>Add ${scanned.length} to collection</button></div>`);
+    sheet.querySelector('#pile').scrollTop = at;
+    folderPicker(sheet.querySelector('#where'), pileFolder, v => { pileFolder = v; });
     sheet.onclick = ev => {
       const b = ev.target.closest('button');
       if (!b || b.closest('#where')) return;
-      if (b.dataset.row) editor(scanned[+b.dataset.row], true);
+      const item = scanned[+b.closest('[data-row]')?.dataset.row];
+      if (b.dataset.finish) { item.finish = item.finishes.find(f => f.key === b.dataset.finish); buzz(15); review(); }
+      else if (b.dataset.cond) { item.condition = b.dataset.cond; buzz(15); review(); }
+      else if (b.dataset.act === 'retry') { item.failed = false; fill(item).then(refreshPile); review(); }
+      else if (b.dataset.act === 'drop') { scanned.splice(scanned.indexOf(item), 1); scanned.length ? review() : close(); }
+      else if (b.dataset.act === 'wrong') wrong(item, true);
       else if (b.dataset.act === 'more') close();
       else if (b.dataset.act === 'store') {
         const good = scanned.filter(x => x.card);
-        good.forEach(x => addEntry(x.card, x.finish, x.condition, x.qty, folder, picture(x.image)));
+        good.forEach(x => addEntry(x.card, x.finish, x.condition, x.qty, pileFolder, picture(x.image)));
         scanned = scanned.filter(x => !x.card);
-        state.settings.folder = folder;
-        save(); buzz(40); toast(`${good.length} stored${folder ? ' in ' + folder : ''}`);
+        state.settings.folder = pileFolder;
+        save(); buzz(40); toast(`${good.length} added${pileFolder ? ' to ' + pileFolder : ''}`);
+        pileFolder = null;
         scanned.length ? review() : close();
       }
     };
-    // refresh the totals once late cards arrive
-    if (loading.length) Promise.all(loading.map(fill)).then(() => { if (alive() && !sheet.hidden && sheet.querySelector('[data-act="store"]')) review(); });
+    // show prices and finishes as late cards arrive
+    if (loading.length) Promise.all(loading.map(fill)).then(refreshPile);
   }
+  const refreshPile = () => { if (alive() && !sheet.hidden && sheet.querySelector('#pile')) review(); };
 
   function take(found) {
     const [best, ...rest] = found;
@@ -786,7 +788,30 @@ async function scan(alive) {
     lastSeen = best.id;
     buzz(60);
     if (scanMode === 'single') return editor(item, false);
-    editor(item, false); // bulk asks the same things: nothing joins the pile until you say yes
+    confirmCard(item);
+  }
+
+  // Bulk mode: only "is this the card?". Finish and condition are chosen for the whole pile at Done.
+  function confirmCard(item) {
+    current = item;
+    open(`<div class="body scroll center">${item.image ? `<img class="hero" alt="${esc(item.name)}" src="${esc(art(picture(item.image), 'high'))}">` : ''}
+        <div class="big">${esc(item.name)}</div><div class="dim" id="which">#${esc(item.number)}</div>
+        ${item.twins ? '<div class="warn">Same art in other sets. Check the number.</div>' : ''}
+        ${item.others.length ? '<button type="button" class="link" data-act="wrong">See other matches</button>' : ''}</div>
+      <div class="foot"><button type="button" data-act="no">No</button><button type="button" class="main" data-act="yes">Yes, it's right</button></div>`);
+    fill(item).then(() => { const which = sheet.querySelector('#which'); if (current === item && which && item.card) which.textContent = `${item.card.set.name} · #${item.number}`; });
+    sheet.onclick = ev => {
+      const act = ev.target.closest('button')?.dataset.act;
+      if (act === 'no') return close();
+      if (act === 'wrong') return wrong(item, false);
+      if (act !== 'yes') return;
+      scanned.unshift(item);
+      if (!item.card) fill(item);
+      buzz(40);
+      finder.classList.add('hit'); setTimeout(() => finder.classList.remove('hit'), 450);
+      status(`${item.name} #${item.number} added. Next card.`);
+      close();
+    };
   }
 
   // Moves the yellow outline onto the card. The video is cropped to fill the frame, so convert.

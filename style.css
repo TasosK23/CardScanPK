@@ -265,3 +265,15 @@ main.scanning{height:calc(100dvh - 90px - env(safe-area-inset-bottom))}
 #pickbar{bottom:calc(92px + env(safe-area-inset-bottom))}
 .grid .dim,.pick .dim{display:block;font-size:10px}
 .banner #eye{width:auto;min-height:34px;padding:4px 14px;background:#ffffff26;border-color:#ffffff40;color:#fff;font-size:13px}
+/* the bulk pile */
+.sheet .head{align-items:center}
+.pilecard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:8px;margin-bottom:8px;text-align:left}
+.pilehead{display:flex;gap:10px;margin-bottom:6px}
+.pilehead img,.pilehead .ph{width:52px;aspect-ratio:63/88;object-fit:contain;border-radius:5px;flex:none;background:var(--panel)}
+.pilehead .grow{flex:1;min-width:0;line-height:1.35}
+.pilebtns{display:flex;flex-direction:column;gap:4px}
+.pilebtns button{width:auto;min-height:30px;padding:3px 10px;font-size:12px}
+.pilecard .choices{gap:5px;margin-top:5px}
+.pilecard .choices button{min-height:32px;padding:4px 8px;font-size:12px}
+.pilecard .conditions{grid-template-columns:repeat(4,1fr)}
+.pilecard .sub{margin:6px 2px 0}
