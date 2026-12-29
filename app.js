@@ -776,11 +776,40 @@ async function scan(alive) {
     lastSeen = best.id;
     buzz(60);
     if (scanMode === 'single') return editor(item, false);
-    scanned.unshift(item);
-    fill(item);
-    finder.classList.add('hit'); setTimeout(() => finder.classList.remove('hit'), 450);
-    status(`${best.name} #${best.number} added. Next card.`);
-    drawStrip();
+    confirmCard(item);
+  }
+
+  // Bulk mode: nothing joins the pile until you have said it is the right card.
+  function confirmCard(item) {
+    current = item;
+    open(`<div class="body scroll center">${item.image ? `<img class="hero" alt="${esc(item.name)}" src="${esc(art(picture(item.image), 'high'))}">` : ''}
+        <div class="big">${esc(item.name)}</div><div class="dim" id="which">#${esc(item.number)}</div>
+        ${item.twins ? '<div class="warn">Same art in other sets. Check the number.</div>' : ''}
+        ${item.others.length ? '<button type="button" class="link" data-act="wrong">See other matches</button>' : ''}</div>
+      <div class="foot"><button type="button" data-act="no">No</button><button type="button" class="main" data-act="yes">Yes, add</button></div>`);
+    fill(item).then(() => { const which = sheet.querySelector('#which'); if (current === item && which && item.card) which.textContent = `${item.card.set.name} · #${item.number}`; });
+    sheet.onclick = ev => {
+      const act = ev.target.closest('button')?.dataset.act;
+      if (act === 'no') return close();
+      if (act === 'wrong') return others(item);
+      if (act !== 'yes') return;
+      scanned.unshift(item);
+      buzz(40);
+      finder.classList.add('hit'); setTimeout(() => finder.classList.remove('hit'), 450);
+      status(`${item.name} #${item.number} added. Next card.`);
+      close();
+    };
+  }
+  function others(item) {
+    open(`<div class="sub">Tap the right card</div><div class="body scroll"><div class="grid">${item.others.map(f => `<button type="button" class="pick" data-pick="${esc(f.id)}">${f.image ? `<img alt="" src="${esc(art(picture(f.image), 'low'))}">` : ''}${esc(f.name)} #${esc(f.number)}</button>`).join('')}</div></div>
+      <div class="foot"><button type="button" data-act="back">Back</button></div>`);
+    sheet.onclick = ev => {
+      const b = ev.target.closest('button');
+      if (!b) return;
+      const other = item.others.find(f => f.id === b.dataset.pick);
+      if (other) Object.assign(item, { id: other.id, name: other.name, number: other.number, image: other.image || '', card: null, finishes: null, twins: false });
+      confirmCard(item);
+    };
   }
 
   // Moves the yellow outline onto the card. The video is cropped to fill the frame, so convert.
@@ -813,7 +842,7 @@ async function scan(alive) {
       };
     };
     offer([]);
-    let next = 0, hold = -1, seenAt = 0, outlineAt = 0, unsureSince = performance.now();
+    let next = 0, hold = -1, seenAt = performance.now(), outlineAt = 0, unsureSince = performance.now();
     const since = (now, ms) => recent.filter(f => now - f.at < ms);
 
     // one answer from one matcher

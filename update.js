@@ -1,6 +1,6 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.29.25';
-const WHATS_NEW = 'Better number search, 1,500 more cards for the scanner, grid sizes, multi-delete and a compact look.';
+const APP_VERSION = '2026.12.29.26';
+const WHATS_NEW = 'Bulk scan now asks you to confirm each card before adding it.';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {
