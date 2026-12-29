@@ -134,6 +134,8 @@ def hard(card, kind, rng):
     w = int(W * rng.uniform(0.55, 0.8))
     h = int(w * 88 / 63)
     small = card.resize((w, h), Image.BICUBIC)
+    if kind == 'tilt':
+        small = small.convert('RGBA').rotate(rng.choice((-1, 1)) * rng.uniform(5, 13), expand=True, resample=Image.BICUBIC)
     if kind == 'holo':      # rainbow shine sweeping over the card
         rainbow = Image.new('RGB', (w, h))
         d = ImageDraw.Draw(rainbow)
@@ -144,7 +146,7 @@ def hard(card, kind, rng):
             d.polygon([(x, 0), (x + w // 12 + 1, 0), (x - h // 3 + w // 12 + 1, h), (x - h // 3, h)], fill=colours[(i + start) % 5])
         small = Image.blend(small, rainbow.filter(ImageFilter.GaussianBlur(8)), rng.uniform(0.2, 0.38))
     x, y = (W - w) // 2 + rng.randrange(-20, 21), (H - h) // 2 + rng.randrange(-40, 41)
-    frame.paste(small, (x, y))
+    frame.paste(small, (x, y), small if kind == 'tilt' else None)
     def spot(cx, cy, rx, ry, strength, soft):
         mask = Image.new('L', (W, H), 0)
         ImageDraw.Draw(mask).ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=strength)
@@ -241,13 +243,18 @@ def main():
         bad += accepted and kept[first]['name'] != kept[i]['name']
     print(f'TEST anywhere {count} frames: right name {hit / count:.1%}, accepted right {sure / count:.1%}, accepted wrong {bad / count:.1%}, {spent / count * 1000:.0f} ms')
     # glare, torch light, holo shine and plastic holders
-    for kind in ('clean', 'glare', 'torch', 'holo', 'sleeve'):
+    for kind in ('clean', 'tilt', 'glare', 'torch', 'holo', 'sleeve'):
         r = random.Random(7)
         three = ok = bad = total = 0
         for i, image in list(zip(sample, images))[:200]:
             if not image:
                 continue
-            found, outline = follow(hard(image, kind, r), len(kept))
+            frame = hard(image, kind, r)
+            for angle in (0, 9, -9):   # the app tries these in turn while unsure
+                found, outline = follow(frame.rotate(angle, resample=Image.BICUBIC), len(kept))
+                first, score = found[0]
+                if accepts(score, score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0), outline):
+                    break
             first, score = found[0]
             margin = score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0)
             total += 1
@@ -269,7 +276,12 @@ def main():
     # no card in front of the camera: how often would one frame be accepted, before and after the outline rule?
     old_rule = new_rule = 0
     for _ in range(400):
-        found, outline = follow(table(rng), len(kept))
+        frame = table(rng)
+        for angle in (0, 9, -9):
+            found, outline = follow(frame.rotate(angle, resample=Image.BICUBIC), len(kept))
+            first, score = found[0]
+            if accepts(score, score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0), outline):
+                break
         first, score = found[0]
         margin = score - next((s for j, s in found[1:] if kept[j]['name'] != kept[first]['name']), 0)
         old_rule += score >= 0.68 and margin >= 0.05

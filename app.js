@@ -404,12 +404,15 @@ function getMatcher(status) {
 }
 
 // The whole camera frame (or photo) goes to the worker, which finds the card in it.
-async function ask(worker, source, width, height) {
+// `tilt` turns the picture before matching, for a card held at an angle.
+async function ask(worker, source, width, height, tilt = 0) {
   const scale = Math.sqrt(300000 / (width * height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(width * scale); canvas.height = Math.round(height * scale);
   const g = canvas.getContext('2d', { willReadFrequently: true });
-  g.drawImage(source, 0, 0, canvas.width, canvas.height);
+  g.translate(canvas.width / 2, canvas.height / 2);
+  g.rotate(tilt * Math.PI / 180);
+  g.drawImage(source, -canvas.width / 2, -canvas.height / 2, canvas.width, canvas.height);
   const pixels = g.getImageData(0, 0, canvas.width, canvas.height).data;
   // where the card would be if it were held in the middle
   const area = cardArea(canvas.width, canvas.height);
@@ -417,10 +420,17 @@ async function ask(worker, source, width, height) {
   const job = ++jobs;
   const answer = new Promise(done => { waiting = { job, done }; });
   worker.postMessage({ job, pixels, width: canvas.width, height: canvas.height, guide }, [pixels.buffer]);
-  const { found, box } = await answer;
-  // the box as fractions of the source picture
-  return { found, box: box && [box[0] / canvas.width, box[1] / canvas.height, box[2] / canvas.width, box[3] / canvas.height] };
+  const { found, box, outline } = await answer;
+  if (!box) return { found, box: null, outline: false };
+  // turn the outline's middle back, then give it as fractions of the source picture
+  const [x, y, w, h] = box, turn = -tilt * Math.PI / 180;
+  const dx = x + w / 2 - canvas.width / 2, dy = y + h / 2 - canvas.height / 2;
+  const left = canvas.width / 2 + dx * Math.cos(turn) - dy * Math.sin(turn) - w / 2;
+  const top = canvas.height / 2 + dx * Math.sin(turn) + dy * Math.cos(turn) - h / 2;
+  return { found, outline, box: [left / canvas.width, top / canvas.height, w / canvas.width, h / canvas.height] };
 }
+// Tried in turn while unsure; the one that works is kept.
+const TILTS = [0, 9, -9];
 const margin = found => found[0].score - (found.find(f => f.name !== found[0].name)?.score || 0);
 
 // ---------- scanning ----------
@@ -542,7 +552,7 @@ async function scan(alive) {
       sheet.innerHTML = `<div class="head">${item.image ? `<img alt="${esc(item.name)}" src="${esc(picture(item.image))}/high.webp">` : ''}
           <div class="grow"><b>${esc(item.name)}</b><div class="dim">${item.card ? esc(item.card.set.name) + ' · ' : ''}#${esc(item.number)}</div>
             <div class="big">${item.card ? money(value) : '…'}</div>
-            ${item.others.length ? '<button type="button" class="link" data-act="wrong">Wrong card?</button>' : ''}</div></div>
+            ${item.others.length ? `<button type="button" class="link${item.twins ? ' warn' : ''}" data-act="wrong">${item.twins ? 'Same art in other sets. Check the number' : 'Wrong card?'}</button>` : ''}</div></div>
         <div class="body">${item.finishes ? `<div class="sub">Finish</div>${finishPicker(item.finishes, item.finish)}<div class="sub">Condition</div>${conditionPicker(item.condition)}`
           : item.failed ? '<p>Could not load this card. Check your connection.</p><button type="button" data-act="retry">Try again</button>' : '<p class="center">Loading…</p>'}
           ${!fromList && item.finishes ? '<div class="sub">Save to</div><div id="where"></div>' : ''}</div>
@@ -582,7 +592,7 @@ async function scan(alive) {
       const b = ev.target.closest('button');
       if (!b) return;
       const other = item.others.find(f => f.id === b.dataset.pick);
-      if (other) Object.assign(item, { id: other.id, name: other.name, number: other.number, image: other.image || '', card: null, finishes: null });
+      if (other) Object.assign(item, { id: other.id, name: other.name, number: other.number, image: other.image || '', card: null, finishes: null, twins: false });
       editor(item, fromList);
     };
   }
@@ -595,7 +605,7 @@ async function scan(alive) {
     open(`<div class="head"><div class="grow"><b>${scanned.length} card${scanned.length === 1 ? '' : 's'} scanned</b><div class="big">${money(sum)}</div></div></div>
       <div class="body scroll">${scanned.map((x, i) => `<button type="button" class="line" data-row="${i}">
         ${x.image ? `<img alt="" src="${esc(picture(x.image))}/low.webp">` : '<span></span>'}
-        <span class="grow"><b>${esc(x.name)}</b> <span class="dim">#${esc(x.number)}</span>
+        <span class="grow"><b>${esc(x.name)}</b> <span class="dim">#${esc(x.number)}</span>${x.twins ? ' <span class="warn">check set</span>' : ''}
           ${x.finish ? `<span class="what">${esc(finishParts(x.finish.label)[0])}</span><span class="dim">${esc([x.condition, finishParts(x.finish.label)[1]].filter(Boolean).join(' · '))}</span>`
             : `<span class="dim what">${x.failed ? 'Not loaded, tap to retry' : 'Loading…'}</span>`}</span>
         <b class="price">${x.card ? money(worth(x)) : ''}</b></button>`).join('')}</div>
@@ -624,6 +634,7 @@ async function scan(alive) {
     const [best, ...rest] = found;
     const item = makeItem(best);
     item.others = rest.filter(f => f.score > best.score - 0.08);
+    item.twins = item.others.some(f => f.name === best.name && best.score - f.score <= 0.03);
     lastSeen = best.id;
     buzz(60);
     if (scanMode === 'single') return editor(item, false);
@@ -645,7 +656,7 @@ async function scan(alive) {
   }
   async function loop(worker) {
     const mine = ++scanRun;
-    let recent = [], away = 0, misses = 0, closest = [], opened = false;
+    let recent = [], away = 0, misses = 0, closest = [], opened = false, tilt = 0;
     // Nothing is shown on its own: guesses appear only if the person asks for them.
     const guess = view.querySelector('#guess');
     const offer = list => {
@@ -674,11 +685,12 @@ async function scan(alive) {
     offer([]);
     while (alive() && mine === scanRun) {
       if (video.videoWidth) {
-        const seen = await ask(worker, video, video.videoWidth, video.videoHeight);
+        const seen = await ask(worker, video, video.videoWidth, video.videoHeight, TILTS[tilt]);
         if (mine !== scanRun || !alive()) return;
         const { found, box } = seen, top = found[0];
         follow(seen.outline && top?.score >= SURE.score - 0.06 ? box : null);
         const sure = fits(seen);
+        if (!sure) tilt = (tilt + 1) % TILTS.length;
         recent = [...recent, { sure: sure ? top.id : '', maybe: top?.score >= SURE.maybe ? found.slice(0, 3) : [] }].slice(-8);
         // the same card counts again only after it has left the picture
         if (!top || top.score < SURE.empty) { if (++away > 3) lastSeen = ''; } else away = 0;
@@ -742,7 +754,11 @@ async function scan(alive) {
     status('Reading the photo…');
     try {
       const [worker, image] = await Promise.all([getMatcher(), createImageBitmap(file)]);
-      const { found } = await ask(worker, image, image.width, image.height);
+      let found = [];
+      for (const angle of TILTS) {
+        const seen = await ask(worker, image, image.width, image.height, angle);
+        if (seen.found[0] && (!found[0] || seen.found[0].score > found[0].score)) found = seen.found;
+      }
       if (!alive()) return;
       if (found[0] && found[0].score >= SURE.score) take(found);
       else status('Not recognised. Try again closer, or use Number.');

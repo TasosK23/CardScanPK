@@ -194,3 +194,5 @@ a.box.row{margin:10px 0}
 .guess.ask{background:none;border:0;padding:0;display:flex;justify-content:center}
 .guess.ask button{width:auto;flex-direction:row;font-size:13px;padding:10px 16px;background:#141a28f2;border-radius:20px}
 .guess>button{width:100%;margin-top:8px;font-size:13px}
+.warn{color:#ffc93c}
+.link.warn{text-align:left}

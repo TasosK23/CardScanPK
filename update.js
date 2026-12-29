@@ -1,6 +1,6 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.29.15';
-const WHATS_NEW = 'The scanner no longer shows guessed cards unless you ask for them.';
+const APP_VERSION = '2026.12.29.16';
+const WHATS_NEW = 'Fixed a scanning bug, better with tilted cards, and a warning when another set has the same art.';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {
