@@ -38,6 +38,11 @@ const unit = (e, c = cur()) => e.grade ? psaPrice(e.tcg, e.grade, c) : estimate(
 const total = (list, c = cur()) => list.reduce((sum, e) => sum + (unit(e, c) || 0) * e.qty, 0);
 function snapshot() {
   const point = { date: today(), eur: total(state.cards, 'eur'), usd: total(state.cards, 'usd') };
+  point.f = {};
+  for (const e of state.cards) {
+    const v = point.f[e.folder || ''] ||= [0, 0];
+    v[0] += (unit(e, 'eur') || 0) * e.qty; v[1] += (unit(e, 'usd') || 0) * e.qty;
+  }
   const last = state.history[state.history.length - 1];
   if (last && last.date === point.date) Object.assign(last, point);
   else if (state.cards.length) state.history.push(point);
@@ -266,17 +271,14 @@ const options = (list, chosen) => list.map(v => `<option ${v === chosen ? 'selec
 
 // ---------- screens ----------
 function home() {
-  const points = state.history.map(p => p[cur()]);
-  const max = Math.max(...points, 1);
-  const line = points.map((v, i) => `${i * 300 / (points.length - 1)},${85 - v / max * 80}`).join(' ');
   const best = [...state.cards].sort((a, b) => (unit(b) || 0) - (unit(a) || 0)).slice(0, 3);
   const recent = [...state.cards].sort((a, b) => b.added - a.added).slice(0, 3);
   const count = state.cards.reduce((n, e) => n + e.qty, 0);
   const unpriced = state.cards.filter(e => unit(e) == null).length;
-  view.innerHTML = `<h1>My collection</h1>
+  view.innerHTML = `<div class="titlerow"><h1>My collection</h1><a href="#/settings" aria-label="Settings"><button type="button" class="gear" tabindex="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M16 4v6M8 14v6"/></svg></button></a></div>
     <div class="banner"><div class="row"><span class="grow">Estimated value</span><button type="button" id="eye">${state.settings.hideValue ? 'Show' : 'Hide'}</button></div><div class="big" id="total"></div>
     <div>${count} card${count === 1 ? '' : 's'}${unpriced ? ` (${unpriced} without a price)` : ''}</div></div>
-    ${points.length > 1 && !state.settings.hideValue ? `<div class="box"><div class="dim" id="point">Value over time</div><svg id="chart" viewBox="0 0 300 90" preserveAspectRatio="none"><polyline fill="none" stroke="#e8c56b" stroke-width="3" points="${line}"/></svg></div>` : ''}
+    ${state.history.length > 1 && !state.settings.hideValue ? '<div class="box chartbox" id="chart"></div>' : ''}
     <a class="spendlink" href="#/purchases">${state.purchases?.length ? spendFigures() + '<span class="more">See purchases</span>' : '<span class="box center">Add what you bought to see total spent and profit / loss</span>'}</a>
     ${state.cards.length ? folderRows() : ''}
     ${state.cards.length ? `<h2>Most valuable</h2>${best.map(entryRow).join('')}<h2>Recently added</h2>${recent.map(entryRow).join('')}`
@@ -287,11 +289,7 @@ function home() {
   // remembered with the collection, so it stays hidden after the app is closed
   document.getElementById('eye').onclick = () => { state.settings.hideValue = !state.settings.hideValue; save(); home(); };
   const chart = document.getElementById('chart');
-  if (chart) chart.onpointerdown = chart.onpointermove = ev => {
-    const r = chart.getBoundingClientRect();
-    const i = Math.round(Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) * (points.length - 1));
-    document.getElementById('point').textContent = `${state.history[i].date}: ${money(points[i])}`;
-  };
+  if (chart) lineChart(chart, state.history.map(p => p.date), [{ name: 'Value', color: '#e8c56b', values: state.history.map(p => p[cur()]) }]);
 }
 
 function folderRows() {
@@ -1195,7 +1193,7 @@ function validBackup(d) {
 }
 function settings() {
   const s = state.settings;
-  view.innerHTML = `<h1>Settings</h1>
+  view.innerHTML = `${backButton}<h1>Settings</h1>
     <div class="panel"><h2>Prices</h2><label>Price source</label>${chips('currency', [['eur', 'Cardmarket (€)'], ['usd', 'TCGplayer ($)']], s.currency)}
     <button id="update">Update prices now</button></div>
     <div class="panel"><h2>Cards</h2><label>Default condition</label><div id="cond"></div></div>
@@ -1258,13 +1256,13 @@ const TABS = [['home', 'Home', '#38bdf8', 'M3 11l9-8 9 8M5 9.5V21h5v-6h4v6h5V9.5
   ['search', 'Search', '#c084fc', 'M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5'],
   ['scan', 'Scan', '#ffcb3d', 'M4 8V5h4M16 5h4v3M20 16v3h-4M8 19H4v-3M7 12h10'],
   ['collection', 'Collection', '#4ade80', 'M3 6h7l2 2h9v11H3z'],
-  ['settings', 'Settings', '#fb7185', 'M4 7h10M18 7h2M4 17h2M10 17h10M16 4v6M8 14v6']];
+  ['purchases', 'P&L', '#e8c56b', 'M4 4v16h16M7 15l4-5 3 3 5-7']];
 let visit = 0;
 async function render() {
   const [, name = 'home', ...rest] = location.hash.split('/');
   stopCamera(true);
   const mine = ++visit, alive = () => mine === visit;
-  const tab = { purchases: 'home', sets: 'search', set: 'search', card: 'search', entry: 'collection' }[name] || name;
+  const tab = { settings: 'home', sets: 'search', set: 'search', card: 'search', entry: 'collection' }[name] || name;
   document.getElementById('nav').innerHTML = TABS.map(([id, label, hue, path]) => `<a href="#/${id}" class="${id === tab ? 'on' : ''} t-${id}" style="--hue:${hue}"><span>${icon(path)}</span>${label}</a>`).join('');
   document.body.style.setProperty('--page', (TABS.find(t => t[0] === tab) || TABS[0])[2]);
   view.classList.toggle('scanning', name === 'scan');
@@ -1308,6 +1306,7 @@ async function render() {
     if (document.hidden) stopCamera();   // never left running in the background
     else if (location.hash === '#/scan') render();
   });
+  if (state.cards.length) save();
   await render();
   loadYears(state.cards.map(e => e.setId)).then(changed => { if (changed && location.hash !== '#/scan') render(); });
   if (state.cards.length) { await refresh(false); if (['', '#/home'].includes(location.hash)) home(); }
