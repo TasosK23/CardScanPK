@@ -220,6 +220,39 @@ const gridCard = (c, missing) => `<a href="#/card/${esc(c.id)}" class="${missing
   ${c.image ? `<img loading="lazy" alt="" src="${esc(art(c.image, 'low'))}">` : '<div class="ph"></div>'}${esc(c.name)} #${esc(c.localId)}${c.setName ? `<span class="dim">${esc(c.setName)}</span>` : ''}</a>`;
 const chips = (name, items, chosen) => `<div class="chips choices pills" data-group="${name}">${items.map(([v, label]) =>
   `<button type="button" data-v="${esc(v)}" class="${v === chosen ? 'on' : ''}" style="${HUES[v] ? '--hue:' + HUES[v] : ''}">${esc(label)}</button>`).join('')}</div>`;
+// A drop-down in the app's own style. items: [value, label]
+function dropdown(name, title, items, chosen) {
+  const now = items.find(([v]) => v === chosen) || items[0];
+  return `<div class="drop" data-group="${name}"><button type="button" class="drop-btn" aria-haspopup="true" aria-expanded="false"><small>${esc(title)}</small><b>${esc(now[1])}</b></button>
+    <div class="drop-list" hidden>${items.map(([v, label]) => `<button type="button" data-v="${esc(v)}" class="${v === now[0] ? 'on' : ''}">${esc(label)}</button>`).join('')}</div></div>`;
+}
+function closeDrops(keep) {
+  document.querySelectorAll('.drop').forEach(d => {
+    if (d === keep) return;
+    d.querySelector('.drop-list').hidden = true;
+    d.querySelector('.drop-btn').setAttribute('aria-expanded', 'false');
+  });
+}
+function onDrop(name, fn) {
+  const drop = view.querySelector(`.drop[data-group="${name}"]`), button = drop.querySelector('.drop-btn'), list = drop.querySelector('.drop-list');
+  drop.onclick = ev => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    if (b === button) {
+      closeDrops(drop);
+      list.hidden = !list.hidden;
+    } else {
+      list.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+      button.querySelector('b').textContent = b.textContent;
+      list.hidden = true;
+      fn(b.dataset.v);
+    }
+    button.setAttribute('aria-expanded', String(!list.hidden));
+  };
+}
+// a tap anywhere else closes an open menu
+document.addEventListener('click', ev => { if (!ev.target.closest('.drop')) closeDrops(); });
+
 function onChips(name, fn) {
   const group = view.querySelector(`[data-group="${name}"]`);
   group.onclick = ev => {
@@ -486,6 +519,10 @@ const byNumber = (a, b) => String(a.number).localeCompare(String(b.number), unde
 const SORTS = { 'Date published': (a, b) => released(a).localeCompare(released(b)) || a.set.localeCompare(b.set) || byNumber(a, b),
   'Date added': (a, b) => a.added - b.added, Value: (a, b) => (unit(a) || 0) * a.qty - (unit(b) || 0) * b.qty,
   Name: (a, b) => a.name.localeCompare(b.name), Set: (a, b) => a.set.localeCompare(b.set) || String(a.number).localeCompare(String(b.number), undefined, { numeric: true }) };
+const SORT_CHOICES = [['Value|desc', 'Value, high to low'], ['Value|asc', 'Value, low to high'],
+  ['Date added|desc', 'Added, newest first'], ['Date added|asc', 'Added, oldest first'],
+  ['Date published|desc', 'Published, newest first'], ['Date published|asc', 'Published, oldest first'],
+  ['Name|asc', 'Name, A to Z'], ['Name|desc', 'Name, Z to A'], ['Set|asc', 'Set, A to Z'], ['Set|desc', 'Set, Z to A']];
 const FIRST_DIR = { 'Date published': 'desc', 'Date added': 'desc', Value: 'desc', Name: 'asc', Set: 'asc' };
 function rememberView() {
   state.settings.view = { folder: filters.folder, sort: filters.sort, dir: filters.dir };
@@ -493,11 +530,10 @@ function rememberView() {
 }
 function collection() {
   if (!['All', ''].includes(filters.folder) && !state.folders.includes(filters.folder)) filters.folder = 'All';
-  const dirLabel = () => filters.dir === 'asc' ? '↑ Ascending' : '↓ Descending';
   view.innerHTML = `<h1>Collection</h1>
     <div class="searchrow"><input id="text" type="search" aria-label="Filter" value="${esc(filters.text)}" placeholder="Filter by name or set"></div>
-    ${chips('folder', [['All', 'All'], ['', 'No folder'], ...state.folders.map(f => [f, f])], filters.folder).replace('class="chips', 'class="strip-scroll chips')}
-    <div class="sorts">${chips('sort', Object.keys(SORTS).map(k => [k, k]), filters.sort)}<button type="button" id="dirbtn">${dirLabel()}</button></div>
+    <div class="menus">${dropdown('folder', 'Folder', [['All', 'All cards'], ['', 'No folder'], ...state.folders.map(f => [f, f])], filters.folder)}
+      ${dropdown('sort', 'Sort by', SORT_CHOICES, filters.sort + '|' + filters.dir)}</div>
     <div class="row toolrow">${chips('grid', [['2', '▦ 2'], ['3', '▦ 3'], ['4', '▦ 4']], String(state.settings.grid || 2))}<button type="button" id="pick">Select</button></div>
     <div id="list"></div>
     <div id="pickbar" hidden><span id="picked"></span><div class="pickacts"><button type="button" id="pickAll">All</button><button type="button" id="pickMove">Move</button><button type="button" id="pickDelete" class="danger">Delete</button><button type="button" id="pickCancel">Cancel</button></div></div>
@@ -547,12 +583,10 @@ function collection() {
   };
   draw();
   if (state.cards.some(e => !e.image)) loadExtras().then(() => { if (document.getElementById('list')) draw(); });
-  onChips('folder', v => { filters.folder = v; rememberView(); draw(); });
+  onDrop('folder', v => { filters.folder = v; rememberView(); draw(); });
   view.querySelector('#text').oninput = ev => { filters.text = ev.target.value; draw(); };
-  const dirButton = view.querySelector('#dirbtn');
-  onChips('sort', v => { filters.sort = v; filters.dir = FIRST_DIR[v]; dirButton.textContent = dirLabel(); rememberView(); draw(); });
+  onDrop('sort', v => { [filters.sort, filters.dir] = v.split('|'); rememberView(); draw(); });
   onChips('grid', v => { state.settings.grid = +v; save(); draw(); });
-  dirButton.onclick = () => { filters.dir = filters.dir === 'asc' ? 'desc' : 'asc'; dirButton.textContent = dirLabel(); rememberView(); draw(); };
   // everything on screen, or nothing if it is all marked already
   view.querySelector('#pickAll').onclick = () => {
     const shown = [...view.querySelectorAll('.tile')].map(el => state.cards.find(x => x.uid === el.dataset.uid));
@@ -1169,7 +1203,7 @@ function settings() {
     <label for="psakey">PSA price key</label><input id="psakey" type="password" autocomplete="off" value="${esc(s.psaKey || '')}" placeholder="Paste your free key">
     <div class="dim">Only needed for graded cards. Free at <a href="https://www.pokemonpricetracker.com/">pokemonpricetracker.com</a>. It stays on this phone.</div>
     </div>
-    <div class="panel"><h2>Scanner camera</h2><div id="cam" class="choices"></div></div>
+    <div class="panel"><h2>Scanner camera</h2><div id="cam"></div></div>
     <div class="panel"><h2>Condition % of market price</h2><div class="pcts">
     ${CONDITIONS.map((c, i) => `<div><label for="p${i}">${c}</label><input id="p${i}" data-c="${c}" type="number" min="0" max="300" value="${s.percent[c]}"></div>`).join('')}</div>
     <button id="reset">Reset percentages</button></div>
@@ -1184,11 +1218,12 @@ function settings() {
   cond.onclick = ev => { const b = ev.target.closest('button'); if (b) { s.condition = b.dataset.cond; save(); cond.innerHTML = conditionPicker(s.condition); } };
   const cam = view.querySelector('#cam');
   let cameras = [];
-  const drawCameras = () => cam.innerHTML = [['', 'Automatic'], ...cameras.map(d => [d.deviceId, d.label])].map(([id, label]) =>
-    `<button type="button" data-cam="${esc(id)}" class="${(s.camera || '') === id ? 'on' : ''}">${esc(label)}</button>`).join('');
+  const drawCameras = () => {
+    cam.innerHTML = dropdown('cam', 'Camera', [['', 'Automatic'], ...cameras.map(d => [d.deviceId, d.label])], s.camera || '');
+    onDrop('cam', v => { s.camera = v; save(); });
+  };
   drawCameras();
   navigator.mediaDevices?.enumerateDevices().then(list => { cameras = list.filter(d => d.kind === 'videoinput' && d.label); drawCameras(); });
-  cam.onclick = ev => { const b = ev.target.closest('button'); if (b) { s.camera = b.dataset.cam; save(); drawCameras(); } };
   view.querySelectorAll('[data-c]').forEach(input => input.onchange = () => {
     const n = Number(input.value);
     s.percent[input.dataset.c] = input.value !== '' && n >= 0 && n <= 300 ? n : DEFAULT_PERCENT[input.dataset.c];

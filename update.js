@@ -1,6 +1,6 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.31.42';
-const WHATS_NEW = 'New dark and gold look. Log your packs and boxes to see total spent and profit / loss. Undo, Move to folder and Back buttons.';
+const APP_VERSION = '2026.12.31.43';
+const WHATS_NEW = 'Tidier Collection: folder and sort are now drop-down menus.';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {
