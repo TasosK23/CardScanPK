@@ -1,6 +1,6 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.31.41';
-const WHATS_NEW = 'Sort by Date published or Date added.';
+const APP_VERSION = '2026.12.31.42';
+const WHATS_NEW = 'New dark and gold look. Log your packs and boxes to see total spent and profit / loss. Undo, Move to folder and Back buttons.';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {

@@ -4,7 +4,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const today = () => new Date().toLocaleDateString('sv');
 
 // ---------- storage (IndexedDB, one record) ----------
-const blank = () => ({ cards: [], wishlist: [], folders: ['My binder'], history: [],
+const blank = () => ({ cards: [], purchases: [], wishlist: [], folders: ['My binder'], history: [],
   settings: { currency: 'eur', condition: 'Near Mint', percent: { ...DEFAULT_PERCENT } } });
 let state = blank(), db;
 
@@ -142,15 +142,37 @@ function onStepper() {
   });
 }
 let toastTimer;
-function toast(text) {
+function toast(text, action, run) {
   const el = document.getElementById('toast');
   el.textContent = text;
-  el.style.display = 'block';
+  if (action) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = action;
+    b.onclick = () => { el.style.display = 'none'; run(); };
+    el.append(b);
+  }
+  el.style.display = 'flex';
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.style.display = 'none', 2000);
+  toastTimer = setTimeout(() => el.style.display = 'none', action ? 6000 : 2000);
 }
-// The app's own pop-up, instead of the browser's plain one. Resolves to the value of the button pressed,
-// or null if it was dismissed.
+// Takes a copy of the cards, so that a delete can be taken back.
+function undoable(redraw) {
+  const before = state.cards.map(e => ({ ...e }));
+  return text => toast(text, 'Undo', () => { state.cards = before; save(); redraw(); });
+}
+// Back button and full-screen picture for the pages that show one card or one set.
+const backButton = '<button type="button" class="back" data-back>‹ Back</button>';
+function zoom(img) {
+  if (!img) return;
+  img.onclick = () => {
+    const box = document.createElement('div');
+    box.className = 'zoomed';
+    box.innerHTML = `<img alt="${esc(img.alt)}" src="${esc(img.src)}">`;
+    box.onclick = () => box.remove();
+    document.body.append(box);
+  };
+}
+
 function popup(title, text, buttons) {
   return new Promise(done => {
     const box = document.createElement('div');
@@ -170,8 +192,10 @@ async function removeEntry(e) {
   const answer = await popup('Delete card?', `${e.name} #${e.number} · ${e.finish} · ${grading(e)}`,
     e.qty > 1 ? [['one', 'Delete 1 copy', 'danger'], ['all', `Delete all ${e.qty} copies`, 'danger']] : [['all', 'Delete', 'danger']]);
   if (!answer) return false;
+  const offerUndo = undoable(render);
   if (answer === 'one') e.qty--; else state.cards = state.cards.filter(x => x !== e);
   save();
+  offerUndo('Deleted');
   return true;
 }
 // The clean picture of a saved card. Cards the database has no picture for borrow TCGplayer's product photo.
@@ -219,9 +243,12 @@ function home() {
   view.innerHTML = `<h1>My collection</h1>
     <div class="banner"><div class="row"><span class="grow">Estimated value</span><button type="button" id="eye">${state.settings.hideValue ? 'Show' : 'Hide'}</button></div><div class="big" id="total"></div>
     <div>${count} card${count === 1 ? '' : 's'}${unpriced ? ` (${unpriced} without a price)` : ''}</div></div>
-    ${points.length > 1 && !state.settings.hideValue ? `<div class="box"><div class="dim" id="point">Value over time</div><svg id="chart" viewBox="0 0 300 90" preserveAspectRatio="none"><polyline fill="none" stroke="#38d9c5" stroke-width="3" points="${line}"/></svg></div>` : ''}
+    ${points.length > 1 && !state.settings.hideValue ? `<div class="box"><div class="dim" id="point">Value over time</div><svg id="chart" viewBox="0 0 300 90" preserveAspectRatio="none"><polyline fill="none" stroke="#e8c56b" stroke-width="3" points="${line}"/></svg></div>` : ''}
+    <a class="spendlink" href="#/purchases">${state.purchases?.length ? spendFigures() + '<span class="more">See purchases</span>' : '<span class="box center">Add what you bought to see total spent and profit / loss</span>'}</a>
+    ${state.cards.length ? folderRows() : ''}
     ${state.cards.length ? `<h2>Most valuable</h2>${best.map(entryRow).join('')}<h2>Recently added</h2>${recent.map(entryRow).join('')}`
       : '<a class="box" href="#/scan">No cards yet. Tap here to scan your first one.</a>'}`;
+  view.querySelectorAll('[data-open]').forEach(el => el.onclick = () => { filters.folder = el.dataset.open; filters.text = ''; rememberView(); });
   if (state.settings.hideValue) document.getElementById('total').textContent = '••••';
   else countTo(document.getElementById('total'), total(state.cards));
   // remembered with the collection, so it stays hidden after the app is closed
@@ -234,10 +261,19 @@ function home() {
   };
 }
 
+function folderRows() {
+  const rows = state.folders.map(f => [f, state.cards.filter(e => e.folder === f)]).filter(([, list]) => list.length);
+  if (!rows.length) return '';
+  return '<h2>Folders</h2>' + rows.map(([f, list]) => {
+    const n = list.reduce((sum, e) => sum + e.qty, 0);
+    return `<a class="box row" href="#/collection" data-open="${esc(f)}"><span class="grow"><b>${esc(f)}</b><br><span class="dim">${n} card${n === 1 ? '' : 's'}</span></span><b>${state.settings.hideValue ? '••••' : money(total(list))}</b></a>`;
+  }).join('');
+}
+
 let lastQuery = '';
 function search() {
   view.innerHTML = `<h1>Search</h1>
-    <form id="f"><input id="q" placeholder="Name, or number like 136/189" value="${esc(lastQuery)}"><label></label><button class="main">Search</button></form>
+    <form id="f"><input id="q" type="search" enterkeyhint="search" placeholder="Name, or number like 136/189" value="${esc(lastQuery)}"><label></label><button class="main">Search</button></form>
     <p><a class="box" href="#/sets">Browse sets</a></p><div id="results"></div>`;
   const out = document.getElementById('results');
   const run = async () => {
@@ -301,7 +337,7 @@ async function findCards(q) {
 }
 
 async function sets(alive) {
-  view.innerHTML = '<h1>Sets</h1><input id="filter" placeholder="Filter sets"><div id="list">Loading…</div>';
+  view.innerHTML = backButton + '<h1>Sets</h1><input id="filter" placeholder="Filter sets"><div id="list">Loading…</div>';
   const list = document.getElementById('list');
   const all = [...await api('/sets')].reverse();
   if (!alive()) return;
@@ -317,7 +353,7 @@ async function setPage(alive, id) {
   const set = await api('/sets/' + encodeURIComponent(id));
   if (!alive()) return;
   const owned = new Set(state.cards.map(e => e.id));
-  view.innerHTML = `<h1>${esc(set.name)}</h1><div class="dim">${set.cards.filter(c => owned.has(c.id)).length} of ${set.cards.length} owned</div>
+  view.innerHTML = `${backButton}<h1>${esc(set.name)}</h1><div class="dim">${set.cards.filter(c => owned.has(c.id)).length} of ${set.cards.length} owned</div>
     <div class="grid">${set.cards.map(c => gridCard(c, !owned.has(c.id))).join('')}</div>`;
 }
 
@@ -329,11 +365,11 @@ async function cardPage(alive, id) {
   if (!alive()) return;
   const finishes = allFinishes(card);
   const pick = { finish: finishes[0].key, condition: state.settings.condition, grade: '' };
-  view.innerHTML = `${card.image ? `<img class="hero" draggable="false" alt="${esc(card.name)}" src="${esc(art(card.image, 'high'))}">` : ''}
+  view.innerHTML = `${backButton}${card.image ? `<img class="hero" draggable="false" alt="${esc(card.name)}" src="${esc(art(card.image, 'high'))}">` : ''}
     <h1>${esc(card.name)} ${(card.types || []).map(t => `<span class="badge" style="background:${TYPE_HUES[t] || '#d6d3d1'}">${esc(t)}</span>`).join('')}</h1><div class="dim">${esc(withYear(card.set.name, card.set.id))} · #${esc(card.localId)} · ${esc(card.rarity || '')}</div>
     <label>Finish</label><div id="finishes"></div>
     <label>Condition</label><div id="conditions"></div>
-    <div class="box"><div class="dim">Value per card</div><div class="big" id="value"></div><div class="dim" id="source"></div></div>
+    <div class="worth"><div class="dim">Value per card</div><div class="big" id="value"></div><div class="dim" id="source"></div></div>
     <label for="qty">Quantity</label>${stepper(1)}
     <label>Save to</label><div id="folder"></div>
     <label></label><button class="main" id="add">Add to collection</button>
@@ -341,6 +377,7 @@ async function cardPage(alive, id) {
     <p><a class="box center" href="#/scan">Scan another card</a></p>`;
   onStepper();
   tilt(view.querySelector('.hero'));
+  zoom(view.querySelector('.hero'));
   const chosen = () => finishes.find(f => f.key === pick.finish);
   const show = () => {
     const value = document.getElementById('value');
@@ -400,14 +437,15 @@ function addEntry(card, finish, condition, qty, folder, fallback = '', grade = '
 function entryPage(alive, uid) {
   const e = state.cards.find(x => x.uid === uid);
   if (!e) return location.hash = '#/collection';
-  view.innerHTML = `${shot(e) ? `<img class="hero" draggable="false" alt="${esc(e.name)}" src="${esc(art(shot(e), 'high'))}">` : ''}
-    <h1>${esc(e.name)}</h1><div class="dim">${esc(withYear(e.set, e.setId))} · #${esc(e.number)} · ${esc(e.finish)} · ${esc(e.rarity)}</div>
-    <div class="box"><div class="dim">Value per card</div><div class="big" id="value">${money(unit(e))}</div><div class="dim" id="source"></div></div>
+  view.innerHTML = `${backButton}${shot(e) ? `<img class="hero" draggable="false" alt="${esc(e.name)}" src="${esc(art(shot(e), 'high'))}">` : ''}
+    <h1>${esc(e.name)}</h1><div class="dim">${esc(withYear(e.set, e.setId))} · #${esc(e.number)} · ${esc(e.finish)}${e.rarity ? ' · ' + esc(e.rarity) : ''}</div>
+    <div class="worth"><div class="dim">Value per card</div><div class="big" id="value">${money(unit(e))}</div><div class="dim" id="source"></div></div>
     <label>Condition</label><div id="cond"></div>
     <label for="qty">Quantity</label>${stepper(e.qty)}
     <label>Folder</label><div id="folder"></div>
     <p><a class="box" href="#/card/${esc(e.id)}">Add another finish</a></p>
     <button id="remove">Delete</button>`;
+  zoom(view.querySelector('.hero'));
   if (!shot(e) && !extras) loadExtras().then(() => { if (alive() && shot(e)) entryPage(alive, uid); });
   const cond = view.querySelector('#cond');
   const showGrade = () => {
@@ -449,17 +487,21 @@ const SORTS = { 'Date published': (a, b) => released(a).localeCompare(released(b
   'Date added': (a, b) => a.added - b.added, Value: (a, b) => (unit(a) || 0) * a.qty - (unit(b) || 0) * b.qty,
   Name: (a, b) => a.name.localeCompare(b.name), Set: (a, b) => a.set.localeCompare(b.set) || String(a.number).localeCompare(String(b.number), undefined, { numeric: true }) };
 const FIRST_DIR = { 'Date published': 'desc', 'Date added': 'desc', Value: 'desc', Name: 'asc', Set: 'asc' };
+function rememberView() {
+  state.settings.view = { folder: filters.folder, sort: filters.sort, dir: filters.dir };
+  save();
+}
 function collection() {
   if (!['All', ''].includes(filters.folder) && !state.folders.includes(filters.folder)) filters.folder = 'All';
+  const dirLabel = () => filters.dir === 'asc' ? '↑ Ascending' : '↓ Descending';
   view.innerHTML = `<h1>Collection</h1>
-    ${chips('folder', [['All', 'All'], ['', 'No folder'], ...state.folders.map(f => [f, f])], filters.folder)}
-    <input id="text" aria-label="Filter" value="${esc(filters.text)}" placeholder="Filter by name or set">
-    ${chips('sort', Object.keys(SORTS).map(k => [k, k]), filters.sort)}
-    ${chips('dir', [['asc', '↑ Ascending'], ['desc', '↓ Descending']], filters.dir)}
+    <div class="searchrow"><input id="text" type="search" aria-label="Filter" value="${esc(filters.text)}" placeholder="Filter by name or set"></div>
+    ${chips('folder', [['All', 'All'], ['', 'No folder'], ...state.folders.map(f => [f, f])], filters.folder).replace('class="chips', 'class="strip-scroll chips')}
+    <div class="sorts">${chips('sort', Object.keys(SORTS).map(k => [k, k]), filters.sort)}<button type="button" id="dirbtn">${dirLabel()}</button></div>
     <div class="row toolrow">${chips('grid', [['2', '▦ 2'], ['3', '▦ 3'], ['4', '▦ 4']], String(state.settings.grid || 2))}<button type="button" id="pick">Select</button></div>
     <div id="list"></div>
-    <div id="pickbar" hidden><span id="picked"></span><button type="button" id="pickDelete" class="danger">Delete</button><button type="button" id="pickCancel">Cancel</button></div>
-    <h2>Folders</h2><div class="row"><input id="newFolder" placeholder="New folder name"><button id="addFolder">Add folder</button></div>
+    <div id="pickbar" hidden><span id="picked"></span><div class="pickacts"><button type="button" id="pickAll">All</button><button type="button" id="pickMove">Move</button><button type="button" id="pickDelete" class="danger">Delete</button><button type="button" id="pickCancel">Cancel</button></div></div>
+    <h2>Folders</h2><div class="row"><input id="newFolder" placeholder="New folder name"><button id="addFolder" style="width:auto">Add folder</button></div>
     <label></label><button id="delFolder">Delete selected folder</button>
     <h2>Wishlist</h2>${state.wishlist.length ? `<div class="grid">${state.wishlist.map(c => gridCard(c)).join('')}</div>` : '<div class="dim">Empty</div>'}
     <h2>Export</h2><button id="csv">Export CSV</button>`;
@@ -471,6 +513,7 @@ function collection() {
     view.querySelector('#pick').hidden = !!picking;
     view.querySelector('#picked').textContent = n ? `${n} card${n === 1 ? '' : 's'} marked` : 'Tap cards to mark them';
     view.querySelector('#pickDelete').disabled = !n;
+    view.querySelector('#pickMove').disabled = !n;
   };
   const mark = (el, e) => {
     const n = picking.get(e.uid) || 0;
@@ -480,7 +523,8 @@ function collection() {
   const draw = () => {
     const t = filters.text.toLowerCase();
     const list = state.cards.filter(e => (filters.folder === 'All' || e.folder === filters.folder) && (e.name + ' ' + e.set).toLowerCase().includes(t)).sort((a, b) => (filters.dir === 'asc' ? 1 : -1) * SORTS[filters.sort](a, b));
-    document.getElementById('list').innerHTML = `<div class="dim">${state.settings.hideValue ? '••••' : money(total(list))}</div>` +
+    const copies = list.reduce((sum, e) => sum + e.qty, 0);
+    document.getElementById('list').innerHTML = `<div class="summary"><span class="dim">${copies} card${copies === 1 ? '' : 's'}</span><b>${state.settings.hideValue ? '••••' : money(total(list))}</b></div>` +
       (list.length ? `<div class="tiles cols${state.settings.grid || 2}${picking ? ' picking' : ''}">${list.map(tile).join('')}</div>` : '<div class="dim">No cards here yet.</div>');
     if (picking) view.querySelectorAll('.tile').forEach(el => mark(el, state.cards.find(x => x.uid === el.dataset.uid)));
     bar();
@@ -503,25 +547,40 @@ function collection() {
   };
   draw();
   if (state.cards.some(e => !e.image)) loadExtras().then(() => { if (document.getElementById('list')) draw(); });
-  onChips('folder', v => { filters.folder = v; draw(); });
+  onChips('folder', v => { filters.folder = v; rememberView(); draw(); });
   view.querySelector('#text').oninput = ev => { filters.text = ev.target.value; draw(); };
-  onChips('sort', v => {
-    filters.sort = v; filters.dir = FIRST_DIR[v];
-    view.querySelectorAll('[data-group="dir"] button').forEach(b => b.classList.toggle('on', b.dataset.v === filters.dir));
-    draw();
-  });
+  const dirButton = view.querySelector('#dirbtn');
+  onChips('sort', v => { filters.sort = v; filters.dir = FIRST_DIR[v]; dirButton.textContent = dirLabel(); rememberView(); draw(); });
   onChips('grid', v => { state.settings.grid = +v; save(); draw(); });
-  onChips('dir', v => { filters.dir = v; draw(); });
+  dirButton.onclick = () => { filters.dir = filters.dir === 'asc' ? 'desc' : 'asc'; dirButton.textContent = dirLabel(); rememberView(); draw(); };
+  // everything on screen, or nothing if it is all marked already
+  view.querySelector('#pickAll').onclick = () => {
+    const shown = [...view.querySelectorAll('.tile')].map(el => state.cards.find(x => x.uid === el.dataset.uid));
+    const every = shown.every(e => picking.get(e.uid) === e.qty);
+    picking = new Map(every ? [] : shown.map(e => [e.uid, e.qty]));
+    draw();
+  };
+  // moves whole saved cards, all their copies
+  view.querySelector('#pickMove').onclick = async () => {
+    const ids = [...picking].filter(([, n]) => n).map(([uid]) => uid);
+    const answer = await popup('Move to folder', `${ids.length} card${ids.length === 1 ? '' : 's'}, with all copies.`,
+      [['f:', 'No folder'], ...state.folders.map(f => ['f:' + f, f])]);
+    if (!answer) return;
+    const folder = answer.slice(2);
+    state.cards.forEach(e => { if (ids.includes(e.uid)) e.folder = folder; });
+    save(); collection(); toast(folder ? `Moved to ${folder}` : 'Moved out of folders');
+  };
   view.querySelector('#pick').onclick = () => { if (!state.cards.length) return toast('No cards to delete'); picking = new Map(); draw(); };
   view.querySelector('#pickCancel').onclick = () => { picking = null; draw(); };
   view.querySelector('#pickDelete').onclick = async () => {
     const n = [...picking.values()].reduce((sum, x) => sum + x, 0);
     if (!await popup('Delete cards?', `${n} card${n === 1 ? '' : 's'} will be deleted from your collection.`, [['yes', `Delete ${n}`, 'danger']])) return;
+    const offerUndo = undoable(render);
     for (const e of state.cards) e.qty -= picking.get(e.uid) || 0;
     state.cards = state.cards.filter(e => e.qty > 0);
     picking = null;
     save(); draw();
-    toast(`Deleted ${n}`);
+    offerUndo(`Deleted ${n}`);
   };
   view.querySelector('#addFolder').onclick = () => {
     const name = document.getElementById('newFolder').value.trim();
@@ -1103,19 +1162,21 @@ function validBackup(d) {
 function settings() {
   const s = state.settings;
   view.innerHTML = `<h1>Settings</h1>
-    <label>Price source</label>${chips('currency', [['eur', 'Cardmarket (€)'], ['usd', 'TCGplayer ($)']], s.currency)}
-    <label>Default condition</label><div id="cond"></div>
+    <div class="panel"><h2>Prices</h2><label>Price source</label>${chips('currency', [['eur', 'Cardmarket (€)'], ['usd', 'TCGplayer ($)']], s.currency)}
+    <button id="update">Update prices now</button></div>
+    <div class="panel"><h2>Cards</h2><label>Default condition</label><div id="cond"></div></div>
+    <div class="panel"><h2>PSA graded cards</h2>
     <label for="psakey">PSA price key</label><input id="psakey" type="password" autocomplete="off" value="${esc(s.psaKey || '')}" placeholder="Paste your free key">
     <div class="dim">Only needed for graded cards. Free at <a href="https://www.pokemonpricetracker.com/">pokemonpricetracker.com</a>. It stays on this phone.</div>
-    <label>Scanner camera</label><div id="cam" class="choices"></div>
-    <h2>Condition % of market price</h2>
-    ${CONDITIONS.map((c, i) => `<div class="row"><label class="grow" for="p${i}">${c}</label><input style="width:90px" id="p${i}" data-c="${c}" type="number" min="0" max="300" value="${s.percent[c]}"></div>`).join('')}
-    <label></label><button id="reset">Reset percentages</button>
-    <h2>App</h2><div class="dim">Version ${APP_VERSION}${scannerSeconds ? ` · scanner was ready in ${scannerSeconds.toFixed(1)} s` : ''}</div><button id="check">Check for updates</button>
-    <h2>Prices</h2><button id="update">Update prices now</button>
-    <h2>Backup</h2><button id="backup">Save backup file</button>
-    <label for="file">Restore backup</label><input type="file" id="file" accept=".json">
-    <h2>Credits</h2><div class="dim">Card recognition: models from <a href="https://github.com/HanClinto/CollectorVision">CollectorVision</a> (AGPL-3.0). <a href="https://github.com/TasosK23/CardScanPK">This app's source code</a>.</div>`;
+    </div>
+    <div class="panel"><h2>Scanner camera</h2><div id="cam" class="choices"></div></div>
+    <div class="panel"><h2>Condition % of market price</h2><div class="pcts">
+    ${CONDITIONS.map((c, i) => `<div><label for="p${i}">${c}</label><input id="p${i}" data-c="${c}" type="number" min="0" max="300" value="${s.percent[c]}"></div>`).join('')}</div>
+    <button id="reset">Reset percentages</button></div>
+    <div class="panel"><h2>App</h2><div class="dim">Version ${APP_VERSION}${scannerSeconds ? ` · scanner was ready in ${scannerSeconds.toFixed(1)} s` : ''}</div><button id="check">Check for updates</button></div>
+    <div class="panel"><h2>Backup</h2><button id="backup">Save backup file</button>
+    <label for="file">Restore backup</label><input type="file" id="file" accept=".json"></div>
+    <div class="panel"><h2>Credits</h2><div class="dim">Card recognition: models from <a href="https://github.com/HanClinto/CollectorVision">CollectorVision</a> (AGPL-3.0). <a href="https://github.com/TasosK23/CardScanPK">This app's source code</a>.</div></div>`;
   view.querySelector('#psakey').onchange = ev => { s.psaKey = ev.target.value.trim(); psaFailed.clear(); save(); toast(s.psaKey ? 'Key saved' : 'Key removed'); };
   onChips('currency', v => { s.currency = v; save(); });
   const cond = view.querySelector('#cond');
@@ -1148,13 +1209,15 @@ function settings() {
       state = { ...blank(), ...data, settings: { ...blank().settings, ...data.settings, percent: { ...DEFAULT_PERCENT, ...data.settings.percent } } };
       if (psaKey) state.settings.psaKey = psaKey;
       delete state.psa;
+      state.purchases = (Array.isArray(state.purchases) ? state.purchases : []).filter(p => p && typeof p.name === 'string' && /^\d{4}-\d\d-\d\d$/.test(p.date) && p.price >= 0)
+        .map(p => ({ id: String(p.id).replace(/\W/g, ''), name: p.name, price: +p.price, qty: Math.max(1, Math.floor(p.qty) || 1), date: p.date, cur: p.cur === 'usd' ? 'usd' : 'eur', added: +p.added || 0 }));
       save(); toast('Restored'); settings();
     } catch { toast('That is not a valid backup'); }
   };
 }
 
 // ---------- router ----------
-const routes = { home, search, sets, set: setPage, card: cardPage, entry: entryPage, scan, collection, settings };
+const routes = { home, purchases, search, sets, set: setPage, card: cardPage, entry: entryPage, scan, collection, settings };
 const icon = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
 const TABS = [['home', 'Home', '#38bdf8', 'M3 11l9-8 9 8M5 9.5V21h5v-6h4v6h5V9.5'],
   ['search', 'Search', '#c084fc', 'M11 4a7 7 0 100 14 7 7 0 000-14zM16 16l5 5'],
@@ -1166,7 +1229,7 @@ async function render() {
   const [, name = 'home', ...rest] = location.hash.split('/');
   stopCamera(true);
   const mine = ++visit, alive = () => mine === visit;
-  const tab = { sets: 'search', set: 'search', card: 'search', entry: 'collection' }[name] || name;
+  const tab = { purchases: 'home', sets: 'search', set: 'search', card: 'search', entry: 'collection' }[name] || name;
   document.getElementById('nav').innerHTML = TABS.map(([id, label, hue, path]) => `<a href="#/${id}" class="${id === tab ? 'on' : ''} t-${id}" style="--hue:${hue}"><span>${icon(path)}</span>${label}</a>`).join('');
   document.body.style.setProperty('--page', (TABS.find(t => t[0] === tab) || TABS[0])[2]);
   view.classList.toggle('scanning', name === 'scan');
@@ -1192,7 +1255,20 @@ async function render() {
   }).catch(() => {});
   setTimeout(checkCards, 300);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkCards(); });
-  window.onhashchange = render;
+  Object.assign(filters, state.settings.view || {});
+  if (!SORTS[filters.sort]) filters.sort = 'Date added';
+  const places = {};
+  window.onhashchange = async ev => {
+    const from = new URL(ev.oldURL).hash, to = location.hash;
+    places[from] = window.scrollY;
+    document.querySelector('.zoomed')?.remove();
+    await render();
+    // coming back from a card: same place in the list
+    if (/^#\/(card|entry)\//.test(from) && !/^#\/(card|entry)\//.test(to)) window.scrollTo(0, places[to] || 0);
+  };
+  view.addEventListener('click', ev => {
+    if (ev.target.closest('[data-back]')) history.length > 1 ? history.back() : location.hash = '#/collection';
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) stopCamera();   // never left running in the background
     else if (location.hash === '#/scan') render();
