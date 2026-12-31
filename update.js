@@ -1,6 +1,6 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.29.38';
-const WHATS_NEW = 'PSA graded cards: choose a grade and see its sold price. Add your free key in Settings.';
+const APP_VERSION = '2026.12.31.39';
+const WHATS_NEW = 'Cards now show the year their set came out.';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {

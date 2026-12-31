@@ -88,6 +88,22 @@ async function refresh(force) {
   return failed;
 }
 
+// ---------- release years (the year the card's set came out) ----------
+const withYear = (name, setId) => state.years?.[setId] ? `${name} (${state.years[setId]})` : name;
+// Fetches the years not known yet and remembers them. True if any were new.
+async function loadYears(setIds) {
+  const missing = [...new Set(setIds)].filter(id => id && !state.years?.[id]);
+  let changed = false;
+  await Promise.all(missing.map(async id => {
+    try {
+      const year = String((await api('/sets/' + encodeURIComponent(id))).releaseDate || '').slice(0, 4);
+      if (/^\d{4}$/.test(year)) { (state.years ||= {})[id] = year; changed = true; }
+    } catch { /* shown without a year until it can be fetched */ }
+  }));
+  if (changed) save();
+  return changed;
+}
+
 // ---------- shared pieces ----------
 const buzz = ms => navigator.vibrate?.(ms);
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -167,12 +183,12 @@ function shot(e) {
 }
 const tile = e => `<div class="tile" data-uid="${esc(e.uid)}"><span class="delmark"></span><a href="#/entry/${esc(e.uid)}">${shot(e) ? `<img loading="lazy" alt="${esc(e.name)}" src="${esc(art(shot(e), 'low'))}">` : '<div class="ph"></div>'}
   ${e.qty > 1 ? `<span class="count">×${e.qty}</span>` : ''}<b>${esc(e.name)}</b>
-  <span class="dim">${esc(e.set)} · ${esc(e.number)}<br>${esc(e.finish)} · ${esc(grading(e))}</span>
+  <span class="dim">${esc(withYear(e.set, e.setId))} · ${esc(e.number)}<br>${esc(e.finish)} · ${esc(grading(e))}</span>
   <b>${money(unit(e) == null ? null : unit(e) * e.qty)}</b></a>
   <button type="button" data-del="${esc(e.uid)}">Delete</button></div>`;
 const thumb = image => image ? `<img class="thumb" loading="lazy" alt="" src="${esc(art(image, 'low'))}">` : '<span class="thumb"></span>';
 const entryRow = e => `<a class="box row" href="#/entry/${esc(e.uid)}">${thumb(shot(e))}
-  <span class="grow"><b>${esc(e.name)}</b><br><span class="dim">${esc(e.set)} · ${esc(e.number)}<br>${esc(e.finish)} · ${esc(grading(e))} · ×${e.qty}</span></span>
+  <span class="grow"><b>${esc(e.name)}</b><br><span class="dim">${esc(withYear(e.set, e.setId))} · ${esc(e.number)}<br>${esc(e.finish)} · ${esc(grading(e))} · ×${e.qty}</span></span>
   <b>${money(unit(e) == null ? null : unit(e) * e.qty)}</b></a>`;
 const gridCard = (c, missing) => `<a href="#/card/${esc(c.id)}" class="${missing ? 'missing' : ''}">
   ${c.image ? `<img loading="lazy" alt="" src="${esc(art(c.image, 'low'))}">` : '<div class="ph"></div>'}${esc(c.name)} #${esc(c.localId)}${c.setName ? `<span class="dim">${esc(c.setName)}</span>` : ''}</a>`;
@@ -307,11 +323,12 @@ async function cardPage(alive, id) {
   view.innerHTML = 'Loading…';
   memo.delete('/cards/' + id); // always look finishes and prices up live
   const [card] = await Promise.all([api('/cards/' + encodeURIComponent(id)), loadExtras()]);
+  await loadYears([card.set.id]);
   if (!alive()) return;
   const finishes = allFinishes(card);
   const pick = { finish: finishes[0].key, condition: state.settings.condition, grade: '' };
   view.innerHTML = `${card.image ? `<img class="hero" draggable="false" alt="${esc(card.name)}" src="${esc(art(card.image, 'high'))}">` : ''}
-    <h1>${esc(card.name)} ${(card.types || []).map(t => `<span class="badge" style="background:${TYPE_HUES[t] || '#d6d3d1'}">${esc(t)}</span>`).join('')}</h1><div class="dim">${esc(card.set.name)} · #${esc(card.localId)} · ${esc(card.rarity || '')}</div>
+    <h1>${esc(card.name)} ${(card.types || []).map(t => `<span class="badge" style="background:${TYPE_HUES[t] || '#d6d3d1'}">${esc(t)}</span>`).join('')}</h1><div class="dim">${esc(withYear(card.set.name, card.set.id))} · #${esc(card.localId)} · ${esc(card.rarity || '')}</div>
     <label>Finish</label><div id="finishes"></div>
     <label>Condition</label><div id="conditions"></div>
     <div class="box"><div class="dim">Value per card</div><div class="big" id="value"></div><div class="dim" id="source"></div></div>
@@ -382,7 +399,7 @@ function entryPage(alive, uid) {
   const e = state.cards.find(x => x.uid === uid);
   if (!e) return location.hash = '#/collection';
   view.innerHTML = `${shot(e) ? `<img class="hero" draggable="false" alt="${esc(e.name)}" src="${esc(art(shot(e), 'high'))}">` : ''}
-    <h1>${esc(e.name)}</h1><div class="dim">${esc(e.set)} · #${esc(e.number)} · ${esc(e.finish)} · ${esc(e.rarity)}</div>
+    <h1>${esc(e.name)}</h1><div class="dim">${esc(withYear(e.set, e.setId))} · #${esc(e.number)} · ${esc(e.finish)} · ${esc(e.rarity)}</div>
     <div class="box"><div class="dim">Value per card</div><div class="big" id="value">${money(unit(e))}</div><div class="dim" id="source"></div></div>
     <label>Condition</label><div id="cond"></div>
     <label for="qty">Quantity</label>${stepper(e.qty)}
@@ -515,8 +532,8 @@ function collection() {
     save(); collection();
   };
   view.querySelector('#csv').onclick = () => {
-    const head = ['Name', 'Set', 'Number', 'Rarity', 'Finish', 'Condition / grade', 'Language', 'Quantity', 'Folder', 'Value EUR', 'Value USD'];
-    const rows = state.cards.map(e => [e.name, e.set, e.number, e.rarity, e.finish, grading(e), e.language, e.qty, e.folder,
+    const head = ['Name', 'Set', 'Year', 'Number', 'Rarity', 'Finish', 'Condition / grade', 'Language', 'Quantity', 'Folder', 'Value EUR', 'Value USD'];
+    const rows = state.cards.map(e => [e.name, e.set, state.years?.[e.setId] || '', e.number, e.rarity, e.finish, grading(e), e.language, e.qty, e.folder,
       unit(e, 'eur')?.toFixed(2), unit(e, 'usd')?.toFixed(2)]);
     download('cards.csv', [head, ...rows].map(r => r.map(csvCell).join(',')).join('\n'), 'text/csv');
   };
@@ -643,6 +660,7 @@ const worth = item => item.card && item.grade ? psaPrice(productOf(item.card, it
 async function fill(item) {
   try {
     const [card] = await Promise.all([api('/cards/' + encodeURIComponent(item.id)), loadExtras()]);
+    await loadYears([card.set.id]);
     item.card = card; item.finishes = allFinishes(card); item.finish = item.finishes[0]; item.failed = false;
   } catch { item.failed = true; }
 }
@@ -719,7 +737,7 @@ async function scan(alive) {
       if (!alive() || sheet.hidden) return;
       const value = worth(item);
       sheet.innerHTML = `<div class="head">${item.image ? `<img alt="${esc(item.name)}" src="${esc(art(picture(item.image), 'high'))}">` : ''}
-          <div class="grow"><b>${esc(item.name)}</b><div class="dim">${item.card ? esc(item.card.set.name) + ' · ' : ''}#${esc(item.number)}</div>
+          <div class="grow"><b>${esc(item.name)}</b><div class="dim">${item.card ? esc(withYear(item.card.set.name, item.card.set.id)) + ' · ' : ''}#${esc(item.number)}</div>
             <div class="big">${item.card ? money(value) : '…'}</div>
             ${item.others.length ? `<button type="button" class="link${item.twins ? ' warn' : ''}" data-act="wrong">${item.twins ? 'Same art in other sets. Check the number' : 'Wrong card?'}</button>` : ''}</div></div>
         <div class="body">${item.finishes ? `<div class="sub">Finish</div>${finishPicker(item.finishes, item.finish)}<div class="sub">Condition</div>${gradePicker(item)}${item.grade ? `<div class="dim">${esc(psaNote(productOf(item.card, item.finish), item.grade))}</div>` : ''}`
@@ -776,7 +794,7 @@ async function scan(alive) {
     open(`<div class="head"><div class="grow"><b>${scanned.length} card${scanned.length === 1 ? '' : 's'}</b> · <b>${money(sum)}</b></div></div>
       <div class="body scroll" id="pile">${scanned.map((x, i) => `<div class="pilecard" data-row="${i}">
         <div class="pilehead">${x.image ? `<img alt="${esc(x.name)}" src="${esc(art(picture(x.image), 'low'))}">` : '<span class="ph"></span>'}
-          <div class="grow"><b>${esc(x.name)}</b><div class="dim">${x.card ? esc(x.card.set.name) + ' · ' : ''}#${esc(x.number)}</div>
+          <div class="grow"><b>${esc(x.name)}</b><div class="dim">${x.card ? esc(withYear(x.card.set.name, x.card.set.id)) + ' · ' : ''}#${esc(x.number)}</div>
             ${x.twins ? '<div class="warn">check set</div>' : ''}<b>${x.card ? money(worth(x)) : ''}</b></div>
           <div class="pilebtns"><button type="button" data-act="drop">Remove</button>${x.others.length ? '<button type="button" data-act="wrong">Wrong card?</button>' : ''}</div></div>
         ${x.finishes ? finishPicker(x.finishes, x.finish) + gradePicker(x) + (x.grade ? `<div class="dim">${esc(psaNote(productOf(x.card, x.finish), x.grade))}</div>` : '')
@@ -831,7 +849,7 @@ async function scan(alive) {
         ${item.twins ? '<div class="warn">Same art in other sets. Check the number.</div>' : ''}
         ${item.others.length ? '<button type="button" class="link" data-act="wrong">See other matches</button>' : ''}</div>
       <div class="foot"><button type="button" data-act="no">No</button><button type="button" class="main" data-act="yes">Yes, it's right</button></div>`);
-    fill(item).then(() => { const which = sheet.querySelector('#which'); if (current === item && which && item.card) which.textContent = `${item.card.set.name} · #${item.number}`; });
+    fill(item).then(() => { const which = sheet.querySelector('#which'); if (current === item && which && item.card) which.textContent = `${withYear(item.card.set.name, item.card.set.id)} · #${item.number}`; });
     sheet.onclick = ev => {
       const act = ev.target.closest('button')?.dataset.act;
       if (act === 'no') return close();
@@ -1175,6 +1193,7 @@ async function render() {
     else if (location.hash === '#/scan') render();
   });
   await render();
+  loadYears(state.cards.map(e => e.setId)).then(changed => { if (changed && location.hash !== '#/scan') render(); });
   if (state.cards.length) { await refresh(false); if (['', '#/home'].includes(location.hash)) home(); }
   navigator.storage?.persist?.();
   navigator.serviceWorker?.register('sw.js').catch(() => {});
