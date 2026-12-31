@@ -92,12 +92,12 @@ async function refresh(force) {
 const withYear = (name, setId) => state.years?.[setId] ? `${name} (${state.years[setId]})` : name;
 // Fetches the years not known yet and remembers them. True if any were new.
 async function loadYears(setIds) {
-  const missing = [...new Set(setIds)].filter(id => id && !state.years?.[id]);
+  const missing = [...new Set(setIds)].filter(id => id && !state.released?.[id]);
   let changed = false;
   await Promise.all(missing.map(async id => {
     try {
-      const year = String((await api('/sets/' + encodeURIComponent(id))).releaseDate || '').slice(0, 4);
-      if (/^\d{4}$/.test(year)) { (state.years ||= {})[id] = year; changed = true; }
+      const date = String((await api('/sets/' + encodeURIComponent(id))).releaseDate || '');
+      if (/^\d{4}/.test(date)) { (state.released ||= {})[id] = date; (state.years ||= {})[id] = date.slice(0, 4); changed = true; }
     } catch { /* shown without a year until it can be fetched */ }
   }));
   if (changed) save();
@@ -181,9 +181,10 @@ function shot(e) {
   const key = Object.keys(extras?.base || {}).find(k => k.startsWith(start) && k.endsWith(end));
   return key ? `https://tcgplayer-cdn.tcgplayer.com/product/${extras.base[key][0].id}_in_1000x1000.jpg` : '';
 }
+const when = e => filters.sort === 'Added' ? new Date(e.added).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' }) : state.years?.[e.setId] || 'Year ?';
 const tile = e => `<div class="tile" data-uid="${esc(e.uid)}"><span class="delmark"></span><a href="#/entry/${esc(e.uid)}">${shot(e) ? `<img loading="lazy" alt="${esc(e.name)}" src="${esc(art(shot(e), 'low'))}">` : '<div class="ph"></div>'}
-  ${e.qty > 1 ? `<span class="count">×${e.qty}</span>` : ''}<b>${esc(e.name)}</b>
-  <span class="dim">${esc(withYear(e.set, e.setId))} · ${esc(e.number)}<br>${esc(e.finish)} · ${esc(grading(e))}</span>
+  ${e.qty > 1 ? `<span class="count">×${e.qty}</span>` : ''}<span class="when">${esc(when(e))}</span><b>${esc(e.name)}</b>
+  <span class="dim">${esc(e.set)} · ${esc(e.number)}<br>${esc(e.finish)} · ${esc(grading(e))}</span>
   <b>${money(unit(e) == null ? null : unit(e) * e.qty)}</b></a>
   <button type="button" data-del="${esc(e.uid)}">Delete</button></div>`;
 const thumb = image => image ? `<img class="thumb" loading="lazy" alt="" src="${esc(art(image, 'low'))}">` : '<span class="thumb"></span>';
@@ -439,11 +440,14 @@ function entryPage(alive, uid) {
   };
 }
 
-const filters = { folder: 'All', sort: 'Date', dir: 'desc', text: '' };
+const filters = { folder: 'All', sort: 'Added', dir: 'desc', text: '' };
 // Each comparator is ascending; the direction chips turn it round.
-const SORTS = { Date: (a, b) => a.added - b.added, Value: (a, b) => (unit(a) || 0) * a.qty - (unit(b) || 0) * b.qty,
+const released = e => state.released?.[e.setId] || '';
+const byNumber = (a, b) => String(a.number).localeCompare(String(b.number), undefined, { numeric: true });
+const SORTS = { Year: (a, b) => released(a).localeCompare(released(b)) || a.set.localeCompare(b.set) || byNumber(a, b),
+  Added: (a, b) => a.added - b.added, Value: (a, b) => (unit(a) || 0) * a.qty - (unit(b) || 0) * b.qty,
   Name: (a, b) => a.name.localeCompare(b.name), Set: (a, b) => a.set.localeCompare(b.set) || String(a.number).localeCompare(String(b.number), undefined, { numeric: true }) };
-const FIRST_DIR = { Date: 'desc', Value: 'desc', Name: 'asc', Set: 'asc' };
+const FIRST_DIR = { Year: 'desc', Added: 'desc', Value: 'desc', Name: 'asc', Set: 'asc' };
 function collection() {
   if (!['All', ''].includes(filters.folder) && !state.folders.includes(filters.folder)) filters.folder = 'All';
   view.innerHTML = `<h1>Collection</h1>

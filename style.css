@@ -293,3 +293,6 @@ a[href^="https://"]{color:inherit;text-decoration:underline;text-underline-offse
 /* ungraded / PSA graded */
 .gradetype{margin-bottom:6px}
 .grades{display:grid;grid-template-columns:repeat(5,1fr)}
+
+/* year (or day added) on each saved card, in every grid size */
+.tile .when{align-self:center;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:1px 8px;font-size:11px;font-weight:700;white-space:nowrap}
