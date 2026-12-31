@@ -1,6 +1,6 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.31.44';
-const WHATS_NEW = 'New P&L tab with value and spending lines. Drag the marker on a chart. Settings is now the button at the top of Home.';
+const APP_VERSION = '2026.12.31.45';
+const WHATS_NEW = 'P&L has its own Hide / Show button. Hiding the value on Home no longer hides P&L.';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {

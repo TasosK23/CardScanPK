@@ -13,13 +13,13 @@ const spent = () => (state.purchases || []).reduce((sum, p) => sum + cost(p), 0)
 const counted = () => state.cards.filter(e => !(state.settings.plSkip || []).includes(e.folder || ''));
 const signed = n => (n > 0.004 ? '+' : n < -0.004 ? '−' : '') + money(Math.abs(n));
 const tone = n => n > 0.004 ? 'up' : n < -0.004 ? 'down' : '';
-const shown = text => state.settings.hideValue ? '••••' : text;
 
 // The two figures, on Home and on the Purchases page.
-function spendFigures() {
+function spendFigures(hidden = state.settings.hideValue) {
+  const shown = text => hidden ? '••••' : text;
   const out = spent(), pl = total(counted()) - out;
   return `<div class="figures"><div><span class="dim">Total spent</span><b>${shown(money(out))}</b></div>
-    <div><span class="dim">Profit / loss</span><b class="${state.settings.hideValue ? '' : tone(pl)}">${shown(signed(pl))}</b></div></div>`;
+    <div><span class="dim">Profit / loss</span><b class="${hidden ? '' : tone(pl)}">${shown(signed(pl))}</b></div></div>`;
 }
 
 let editingPurchase = null;
@@ -30,9 +30,11 @@ function purchases() {
   const skip = state.settings.plSkip || [];
   const folders = [['', 'No folder'], ...state.folders.map(f => [f, f])];
   const skipping = skip.length && state.history.some(h => !h.f && h.date < today());
-  view.innerHTML = `<h1>Profit / loss</h1>
-    ${spendFigures()}
-    ${state.settings.hideValue ? '' : '<div class="box chartbox" id="plchart"></div>'}
+  const hidden = state.settings.hidePL;
+  const shown = text => hidden ? '••••' : text;
+  view.innerHTML = `<div class="titlerow"><h1>Profit / loss</h1><button type="button" class="pleye" id="pleye">${hidden ? 'Show' : 'Hide'}</button></div>
+    ${spendFigures(!!hidden)}
+    ${hidden ? '' : '<div class="box chartbox" id="plchart"></div>'}
     ${skipping ? '<div class="dim">With folders switched off, the value line starts from today: earlier days were not saved per folder.</div>' : ''}
     <form class="panel" id="buy"><h2>${old ? 'Edit purchase' : 'Add a purchase'}</h2>
       <label for="what">What you bought</label><input id="what" maxlength="60" required placeholder="Delta Reign booster pack" value="${esc(old?.name || '')}">
@@ -51,6 +53,7 @@ function purchases() {
     <div class="dim">Profit / loss is the value of these cards minus what you spent. Switch off folders you did not buy, such as old cards.</div>
     <div class="chips count-in">${folders.map(([v, label]) => `<button type="button" data-in="${esc(v)}" class="${skip.includes(v) ? '' : 'on'}">${esc(label)}</button>`).join('')}</div>`;
 
+  view.querySelector('#pleye').onclick = () => { state.settings.hidePL = !state.settings.hidePL; save(); purchases(); };
   const graph = view.querySelector('#plchart');
   if (graph) plChart(graph);
   const what = view.querySelector('#what');
