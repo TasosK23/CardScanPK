@@ -181,7 +181,8 @@ function shot(e) {
   const key = Object.keys(extras?.base || {}).find(k => k.startsWith(start) && k.endsWith(end));
   return key ? `https://tcgplayer-cdn.tcgplayer.com/product/${extras.base[key][0].id}_in_1000x1000.jpg` : '';
 }
-const when = e => filters.sort === 'Added' ? new Date(e.added).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' }) : state.years?.[e.setId] || 'Year ?';
+const when = e => filters.sort === 'Date added' ? new Date(e.added).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' })
+  : state.released?.[e.setId] ? new Date(state.released[e.setId].replace(/\//g, '-')).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }) : state.years?.[e.setId] || 'Year ?';
 const tile = e => `<div class="tile" data-uid="${esc(e.uid)}"><span class="delmark"></span><a href="#/entry/${esc(e.uid)}">${shot(e) ? `<img loading="lazy" alt="${esc(e.name)}" src="${esc(art(shot(e), 'low'))}">` : '<div class="ph"></div>'}
   ${e.qty > 1 ? `<span class="count">×${e.qty}</span>` : ''}<span class="when">${esc(when(e))}</span><b>${esc(e.name)}</b>
   <span class="dim">${esc(e.set)} · ${esc(e.number)}<br>${esc(e.finish)} · ${esc(grading(e))}</span>
@@ -440,14 +441,14 @@ function entryPage(alive, uid) {
   };
 }
 
-const filters = { folder: 'All', sort: 'Added', dir: 'desc', text: '' };
+const filters = { folder: 'All', sort: 'Date added', dir: 'desc', text: '' };
 // Each comparator is ascending; the direction chips turn it round.
 const released = e => state.released?.[e.setId] || '';
 const byNumber = (a, b) => String(a.number).localeCompare(String(b.number), undefined, { numeric: true });
-const SORTS = { Year: (a, b) => released(a).localeCompare(released(b)) || a.set.localeCompare(b.set) || byNumber(a, b),
-  Added: (a, b) => a.added - b.added, Value: (a, b) => (unit(a) || 0) * a.qty - (unit(b) || 0) * b.qty,
+const SORTS = { 'Date published': (a, b) => released(a).localeCompare(released(b)) || a.set.localeCompare(b.set) || byNumber(a, b),
+  'Date added': (a, b) => a.added - b.added, Value: (a, b) => (unit(a) || 0) * a.qty - (unit(b) || 0) * b.qty,
   Name: (a, b) => a.name.localeCompare(b.name), Set: (a, b) => a.set.localeCompare(b.set) || String(a.number).localeCompare(String(b.number), undefined, { numeric: true }) };
-const FIRST_DIR = { Year: 'desc', Added: 'desc', Value: 'desc', Name: 'asc', Set: 'asc' };
+const FIRST_DIR = { 'Date published': 'desc', 'Date added': 'desc', Value: 'desc', Name: 'asc', Set: 'asc' };
 function collection() {
   if (!['All', ''].includes(filters.folder) && !state.folders.includes(filters.folder)) filters.folder = 'All';
   view.innerHTML = `<h1>Collection</h1>

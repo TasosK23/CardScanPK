@@ -1,6 +1,6 @@
 // "Update available" notice. On every release, change APP_VERSION here and version.json together.
-const APP_VERSION = '2026.12.31.40';
-const WHATS_NEW = 'Sort by Year or by date Added. Every card in your collection shows when.';
+const APP_VERSION = '2026.12.31.41';
+const WHATS_NEW = 'Sort by Date published or Date added.';
 let newVersion = null, postponed = false;
 
 function newer(a, b) {
